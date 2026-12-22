@@ -36,13 +36,14 @@ p { max-width: 68ch; }
 }
 .cabecera h1 { font-size: 1.3rem; font-weight: 800; padding: 14px 0; }
 .cabecera nav { display: flex; align-self: stretch; gap: 4px; }
-.cabecera nav:not([hidden]) + .enlace-tutorial { margin-left: -24px; }
-.cabecera nav button, .cabecera .enlace-tutorial {
+.cabecera .enlaces { display: flex; align-self: stretch; gap: 4px; }
+.cabecera nav:not([hidden]) + .enlaces { margin-left: -24px; }
+.cabecera nav button, .cabecera .enlaces a {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; text-decoration: none;
   padding: 0 14px; min-height: 56px; border: 0; border-bottom: 4px solid transparent; border-top: 4px solid transparent;
   background: none; color: #ffe3e3; font: inherit; font-weight: 600; cursor: pointer;
 }
-.cabecera nav button:hover, .cabecera .enlace-tutorial:hover { color: #fff; background: var(--rojo-oscuro); }
+.cabecera nav button:hover, .cabecera .enlaces a:hover { color: #fff; background: var(--rojo-oscuro); }
 .cabecera [aria-current] { color: #fff; border-bottom-color: #fff; }
 .cabecera svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sesion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; padding: 8px 0; font-size: .88rem; }
@@ -173,6 +174,34 @@ legend { padding: 0 0 6px; font-size: .92rem; font-weight: 600; }
 .semana .tramo + .tramo { margin-top: 5px; }
 .semana .hora { display: block; color: var(--suave); font-size: .82rem; }
 
+/* Precios y pedido */
+.planes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 32px 64px; align-items: start; }
+.planes-texto { display: grid; gap: 16px; }
+.planes h2 { font-size: clamp(2rem, 4.6vw, 3.2rem); font-weight: 800; line-height: 1.03; text-wrap: balance; }
+.planes-texto > p { font-size: 1.12rem; }
+.plan-actual { display: grid; gap: 2px; padding: 14px 18px; border-radius: var(--radio); background: var(--libre); }
+.incluye { display: grid; padding: 0; list-style: none; }
+.incluye li { padding: 14px 0; border-top: 1px solid var(--linea); color: var(--suave); }
+.incluye strong { display: block; color: var(--tinta); font-size: 1.1rem; }
+.compra h3 { font-size: 1.3rem; }
+.cantidad { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; }
+.cantidad div { display: flex; gap: 6px; }
+.cantidad :is(.icono, input) { width: 48px; height: 48px; border: 1px solid var(--linea); border-radius: 8px; font-size: 1.3rem; font-weight: 700; text-align: center; }
+.cantidad input { width: 64px; appearance: textfield; }
+.cantidad input::-webkit-inner-spin-button { display: none; }
+.calculo { display: grid; gap: 6px; padding: 18px; border-radius: var(--radio); background: var(--tinta); color: #fff; }
+.calculo .nota { color: #c6cccb; }
+.calculo .total strong { font-size: 2.4rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.fila-tv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 26px; padding-bottom: 6px; }
+.fila-tv i { width: 40px; height: 24px; border: 2px solid #5d6766; border-radius: 3px; background: linear-gradient(#ffc629 62%, var(--rojo) 62%); }
+.acepta { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; font-size: .95rem; }
+.acepta input { width: 20px; height: 20px; accent-color: var(--rojo); }
+.acepta a, .vence a { color: var(--rojo); font-weight: 600; }
+.vence { justify-self: start; padding: 8px 14px; border-radius: 8px; background: var(--libre); }
+.planes-dudas { max-width: 760px; }
+.reglas .acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 14px; }
+.reglas a.enlace { text-decoration: none; }
+
 /* Guía escrita */
 .guia { gap: 24px; padding: 28px; }
 .guia h3 { font-size: 1.2rem; }
@@ -207,7 +236,12 @@ dialog h2 { overflow-wrap: anywhere; }
 .aviso.visible { opacity: 1; }
 
 @media (max-width: 860px) {
-  .columnas, .ventajas { grid-template-columns: minmax(0, 1fr); }
+  .columnas, .ventajas, .planes { grid-template-columns: minmax(0, 1fr); }
+  .planes-texto { display: contents; }
+  .planes { gap: 16px; }
+  .planes .incluye { order: 1; }
+  .reglas li:has(.acciones) { flex-wrap: wrap; }
+  .reglas .acciones { justify-content: flex-start; }
   .portada { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 28px 16px 44px; }
   .ventajas { padding: 28px 16px 40px; }
   .portada-muro { gap: 12px; }
@@ -215,7 +249,8 @@ dialog h2 { overflow-wrap: anywhere; }
   /* En el celular las secciones van abajo, al alcance del pulgar. */
   .cabecera { position: static; padding: 0 16px; }
   .cabecera h1 { padding: 10px 0; }
-  .cabecera .enlace-tutorial { order: 1; margin: 0 -6px 0 auto !important; padding: 0 6px; min-height: 48px; }
+  .cabecera .enlaces { order: 1; margin: 0 -8px 0 auto !important; }
+  .cabecera .enlaces a { padding: 0 8px; min-height: 48px; }
   .sesion { order: 2; width: 100%; margin: 0; padding: 0 0 10px; }
   .sesion .correo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cabecera nav { position: fixed; inset: auto 0 0; z-index: 6; gap: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--linea); background: var(--papel); }
