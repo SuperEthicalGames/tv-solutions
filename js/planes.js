@@ -32,7 +32,7 @@ const INCLUYE = [
 ];
 
 const DUDAS = [
-  ['¿Qué necesito en el local?', 'Televisores con internet. Si tienen Google TV o Android TV se usa la app; en los demás, el navegador del televisor o un aparato con Google TV conectado por HDMI, que se compra aparte.'],
+  ['¿Qué necesito en el local?', 'Televisores con internet. Si tienen Google TV o Android TV se usa la app; en los demás, el navegador del televisor si es reciente (en LG, de 2023 en adelante) o un aparato con Google TV conectado por HDMI, que se compra aparte.'],
   ['¿Hay permanencia?', 'No. Pagas mes a mes y dejas de pagar cuando quieras.'],
   ['¿Qué pasa si no pago a tiempo?', `Tienes ${DIAS_GRACIA} días más para ponerte al día. Después no puedes cambiar el contenido, pero los televisores siguen mostrando lo último que dejaste.`],
   ['¿Puedo cambiar la cantidad de televisores?', 'Sí, en cualquier momento. Haces el pedido aquí mismo.'],
