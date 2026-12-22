@@ -2,7 +2,7 @@
 const COPIA = 'pantallas-1';
 const FIREBASE = 'https://www.gstatic.com/firebasejs/13.5.1/'; // La misma versión que js/nube.js.
 const ARCHIVOS = [
-  'tv.html', 'js/pantalla.js', 'js/programacion.js', 'js/local.js', 'js/nube.js',
+  './', 'tv.html', 'despierto.mp4', 'js/pantalla.js', 'js/programacion.js', 'js/local.js', 'js/nube.js',
   `${FIREBASE}firebase-app.js`, `${FIREBASE}firebase-auth.js`, `${FIREBASE}firebase-firestore.js`,
 ];
 const ESPERA = 4000;

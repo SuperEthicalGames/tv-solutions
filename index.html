@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>TV Solutions</title>
+  <script>
+    // En un televisor basta escribir la dirección principal: pasa solo a la pantalla.
+    if (/Web0S|Tizen|SMART-?TV|VIDAA|GoogleTV|Google TV|Android TV|BRAVIA|AFT[A-Z]|CrKey|HbbTV/i.test(navigator.userAgent)) location.replace('tv.html');
+  </script>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="css/panel.css">
 </head>
