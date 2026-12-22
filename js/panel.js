@@ -6,13 +6,15 @@ import {
 } from './almacen.js';
 import { DIAS, claveFecha, momentoActual, elementosDe, listaVigente, tramosDelDia, minutosDe, mostrarEn } from './programacion.js';
 import { cargarEjemplo } from './ejemplo.js';
+import { prepararVideo, Rechazo } from './convertir.js';
 
 const MB = 1024 * 1024;
 const MAXIMO_ARCHIVO = 50 * MB; // Para no gastar de golpe el espacio y las descargas gratis.
 const ESPACIO_CUENTA = 500 * MB; // Firestore guarda gratis 1 GB, a repartir entre todos los clientes.
 const SENAL_VIEJA = 11 * 60000; // Los televisores avisan cada 5 minutos; se perdona una señal.
 const DIRECCION_TV = new URL('.', location).href.replace(/^https?:\/\/|\/$/g, '');
-const TIPOS = { 'video/mp4': 'video', 'video/webm': 'video', 'image/jpeg': 'imagen', 'image/png': 'imagen', 'image/webp': 'imagen' };
+const TIPOS = { 'video/mp4': 'video', 'video/quicktime': 'video', 'video/webm': 'video', 'image/jpeg': 'imagen', 'image/png': 'imagen', 'image/webp': 'imagen' };
+const tipoDe = (archivo) => TIPOS[archivo.type] ?? (/\.(mp4|m4v|mov|webm)$/i.test(archivo.name) ? 'video' : null); // Algunos navegadores no reconocen los MOV.
 const ORDEN_DIAS = [1, 2, 3, 4, 5, 6, 0];
 
 let estado = null; // Se llena cuando la persona entra con su cuenta.
@@ -48,13 +50,14 @@ const nombresTv = (ids) =>
   ids.length === estado.pantallas.length ? 'todos los televisores' : unir(estado.pantallas.filter((p) => ids.includes(p.id)).map((p) => p.nombre));
 
 let relojAviso;
-function avisar(texto) {
+function avisar(texto, segundos = Math.max(5, texto.length / 12)) { // Los avisos largos duran lo que se tarda en leerlos.
   const caja = $('#aviso');
   caja.textContent = texto;
   caja.classList.add('visible');
   clearTimeout(relojAviso);
-  relojAviso = setTimeout(() => caja.classList.remove('visible'), 5000);
+  relojAviso = setTimeout(() => caja.classList.remove('visible'), segundos * 1000);
 }
+const avisarAvance = (texto) => avisar(`${texto} No cierres esta página.`, 600); // Se queda hasta el siguiente aviso.
 
 const poner = (nuevo) => { estado = { ...nuevo, fechaSimulada: diaSimulado }; };
 
@@ -203,9 +206,9 @@ function vistaContenido() {
         <h2>Videos e imágenes</h2>
         <label class="soltar" id="soltar">
           <strong>Arrastra aquí tus archivos</strong>
-          <span class="nota">Videos MP4 o imágenes JPG y PNG, de hasta 50 MB cada uno.</span>
+          <span class="nota">Videos de hasta 1 minuto, como salen del celular, o imágenes JPG y PNG. Los videos pesados se achican solos.</span>
           <span class="boton">Elegir archivos</span>
-          <input type="file" multiple accept="${Object.keys(TIPOS).join(',')}" data-cambio="subir">
+          <input type="file" multiple accept="${Object.keys(TIPOS).join(',')},.mov,.m4v" data-cambio="subir">
         </label>
         ${estado.medios.length ? html`
           <div class="medios">
@@ -262,9 +265,10 @@ function vistaContenido() {
     </section>`;
 }
 
+const NO_ABRE = 'no se puede abrir. Expórtalo de nuevo como MP4 (H.264) o JPG.';
 const cargar = (nodo, evento) => new Promise((listo, fallo) => {
   nodo.addEventListener(evento, listo, { once: true });
-  nodo.addEventListener('error', () => fallo(new Error('formato')), { once: true });
+  nodo.addEventListener('error', () => fallo(new Rechazo(NO_ABRE)), { once: true });
 });
 
 let subiendo = false;
@@ -290,7 +294,7 @@ async function analizar(archivo, tipo) {
     }
     const ancho = nodo.videoWidth || nodo.naturalWidth;
     const alto = nodo.videoHeight || nodo.naturalHeight;
-    if (!ancho) throw new Error('formato');
+    if (!ancho) throw new Rechazo(NO_ABRE);
     const lienzo = document.createElement('canvas');
     const escala = Math.min(1, 400 / Math.max(ancho, alto));
     lienzo.width = Math.round(ancho * escala);
@@ -307,24 +311,28 @@ async function subirArchivos(archivos) {
   let nuevos = [];
   const problemas = [];
   let usado = estado.medios.reduce((t, m) => t + m.peso, 0);
-  for (const archivo of archivos) {
-    const tipo = TIPOS[archivo.type];
-    if (!tipo) { problemas.push(`“${archivo.name}” no sirve para los televisores: guárdalo como MP4, JPG o PNG.`); continue; }
-    if (archivo.size > MAXIMO_ARCHIVO) { problemas.push(`“${archivo.name}” pesa ${pesar(archivo.size)} y el máximo es 50 MB.`); continue; }
-    if (usado + archivo.size > ESPACIO_CUENTA) { problemas.push(`No cabe “${archivo.name}”: borra contenido viejo para hacer espacio.`); continue; }
-    const contar = (parte) => avisar(`Subiendo “${archivo.name}”, ${Math.round(parte * 100)} %. No cierres esta página.`);
+  for (const original of archivos) {
+    const nombre = `“${original.name}”`;
     subiendo = true;
-    contar(0);
     try {
+      const tipo = tipoDe(original);
+      if (!tipo) throw new Rechazo('no sirve para los televisores: usa un video MP4 o MOV, o una imagen JPG o PNG.');
+      let archivo = original;
+      if (tipo === 'video') {
+        avisarAvance(`Revisando ${nombre}…`);
+        archivo = await prepararVideo(original, MAXIMO_ARCHIVO, (parte) => avisarAvance(`Adaptando ${nombre} a los televisores, ${Math.round(parte * 100)} %.`));
+      }
+      if (archivo.size > MAXIMO_ARCHIVO) throw new Rechazo(`pesa ${pesar(archivo.size)} y el máximo es 50 MB.`);
+      if (usado + archivo.size > ESPACIO_CUENTA) throw new Rechazo('no cabe: borra contenido viejo para hacer espacio.');
+      const contar = (parte) => avisarAvance(`Subiendo ${nombre}, ${Math.round(parte * 100)} %.`);
+      contar(0);
       const { mini, duracion: segundos } = await analizar(archivo, tipo);
       const id = nuevoId();
       const trozos = await guardarArchivo(id, archivo, mini, contar);
       usado += archivo.size;
-      nuevos.push({ id, nombre: archivo.name.replace(/\.[^.]+$/, ''), tipo, mime: archivo.type, peso: archivo.size, trozos, duracion: segundos, mini });
+      nuevos.push({ id, nombre: original.name.replace(/\.[^.]+$/, ''), tipo, mime: archivo.type, peso: archivo.size, trozos, duracion: segundos, mini });
     } catch (error) {
-      problemas.push(error.message === 'formato'
-        ? `“${archivo.name}” no se puede reproducir: expórtalo de nuevo como MP4 (H.264).`
-        : `“${archivo.name}” no se subió. ${explicar(error)}`);
+      problemas.push(`${nombre} ${error instanceof Rechazo ? error.message : `no se subió. ${explicar(error)}`}`);
     }
     subiendo = false;
   }
@@ -368,9 +376,13 @@ async function elegirTelevisores(medioIds, problemas = []) {
     : `Listo. Se verá en ${nombresTv(ids)} apenas termine de descargarse.`);
 }
 
-async function subirYElegir(archivos) {
-  const { nuevos, problemas } = await subirArchivos(archivos);
-  await elegirTelevisores(nuevos.map((m) => m.id), problemas);
+// Convertir puede tardar: lo que se agregue mientras tanto espera su turno.
+let turno = Promise.resolve();
+function subirYElegir(archivos) {
+  turno = turno.then(async () => {
+    const { nuevos, problemas } = await subirArchivos(archivos);
+    await elegirTelevisores(nuevos.map((m) => m.id), problemas);
+  }).catch((error) => avisar(explicar(error)));
 }
 
 /* ---------- Programación ---------- */
