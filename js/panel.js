@@ -1,18 +1,20 @@
 // Página de control: televisores, contenido y programación.
 import {
-  ESTADO_VACIO, alCambiarSesion, entrar, salir, abrirCuenta, cambiarEstado, alCambiarEstado,
-  guardarArchivo, confirmarArchivo, borrarArchivos, limpiarRestos,
-  vincular, desvincular, alCambiarTelevisores, alCambiarClientes, agregarCliente, quitarCliente,
+  ESTADO_VACIO, alCambiarSesion, entrar, salir, abrirCuenta, alCambiarEstado, limpiarRestos,
+  alCambiarTelevisores, alCambiarClientes, agregarCliente, quitarCliente,
 } from './almacen.js';
+import * as cuenta from './almacen.js';
 import { DIAS, claveFecha, momentoActual, elementosDe, listaVigente, tramosDelDia, minutosDe, mostrarEn } from './programacion.js';
 import { cargarEjemplo } from './ejemplo.js';
 import { prepararVideo, Rechazo } from './convertir.js';
+import { vistaGuia } from './guia.js';
+import { crearRecorrido, CODIGO_PRACTICA } from './recorrido.js';
 
 const MB = 1024 * 1024;
 const MAXIMO_ARCHIVO = 50 * MB; // Para no gastar de golpe el espacio y las descargas gratis.
 const ESPACIO_CUENTA = 500 * MB; // Firestore guarda gratis 1 GB, a repartir entre todos los clientes.
 const SENAL_VIEJA = 11 * 60000; // Los televisores avisan cada 5 minutos; se perdona una señal.
-const DIRECCION_TV = new URL('.', location).href.replace(/^https?:\/\/|\/$/g, '');
+const DIRECCION_TV = new URL('tv', location).href.replace(/^https?:\/\//, ''); // Con /tv también entran los televisores que la página no reconoce.
 const TIPOS = { 'video/mp4': 'video', 'video/quicktime': 'video', 'video/webm': 'video', 'image/jpeg': 'imagen', 'image/png': 'imagen', 'image/webp': 'imagen' };
 const tipoDe = (archivo) => TIPOS[archivo.type] ?? (/\.(mp4|m4v|mov|webm)$/i.test(archivo.name) ? 'video' : null); // Algunos navegadores no reconocen los MOV.
 const ORDEN_DIAS = [1, 2, 3, 4, 5, 6, 0];
@@ -22,9 +24,13 @@ let usuario = null;
 let acceso = { admin: false };
 let televisores = {}; // Televisores vinculados a cada pantalla.
 let clientes = [];
-let vista = 'televisores';
+let vista = location.hash === '#guia' ? 'guia' : 'televisores';
+let vistaAnterior = 'televisores'; // A dónde se vuelve al cerrar la guía escrita.
+let entrada = ['Abriendo…'];
 let listaAbierta = null;
 let diaSimulado = null; // "Ver como si fuera": solo cambia lo que se ve aquí, nunca los televisores.
+let nube = cuenta; // Dónde se guarda: en la cuenta o, durante el tutorial, en una de práctica.
+let aparte = null; // Lo de la cuenta mientras dura la práctica.
 
 const $ = (selector, raiz = document) => raiz.querySelector(selector);
 const nuevoId = () => crypto.randomUUID();
@@ -61,6 +67,19 @@ const avisarAvance = (texto) => avisar(`${texto} No cierres esta página.`, 600)
 
 const poner = (nuevo) => { estado = { ...nuevo, fechaSimulada: diaSimulado }; };
 
+// Lo que llega de la cuenta. Si se está practicando, se guarda para cuando termine.
+function recibir(partes) {
+  if (aparte) Object.assign(aparte, partes);
+  else ({ estado = estado, televisores = televisores, vista = vista, listaAbierta = listaAbierta, diaSimulado = diaSimulado } = partes);
+}
+
+async function aplicar(cambio) {
+  const donde = nube;
+  const nuevo = await donde.cambiarEstado(cambio);
+  if (donde === nube) poner(nuevo);
+  else if (donde === cuenta) recibir({ estado: nuevo });
+}
+
 function explicar(error) {
   console.error(error);
   if (error.code === 'resource-exhausted') return 'Se acabó el cupo gratis de hoy. Inténtalo mañana.';
@@ -81,14 +100,14 @@ async function intentar(accion, texto) {
 }
 
 async function cambiar(cambio, texto) {
-  const bien = await intentar(async () => poner(await cambiarEstado(cambio)), texto);
+  const bien = await intentar(() => aplicar(cambio), texto);
   dibujar();
   return bien;
 }
 
 // Para los campos de texto: guarda sin redibujar, así no se pierde el siguiente clic ni lo que se esté escribiendo.
 async function guardarCampo(cambio) {
-  await intentar(async () => poner(await cambiarEstado(cambio)));
+  await intentar(() => aplicar(cambio));
   pintarEnVivo();
 }
 
@@ -115,16 +134,40 @@ function vistaTelevisores() {
         <div class="fila">
           <button class="boton principal" data-accion="ejemplo">Cargar ejemplo</button>
           <button class="boton" data-accion="nueva-tv">Empezar con un televisor vacío</button>
+          <a class="boton" href="#tutorial">Ver el tutorial</a>
         </div>
       </section>`;
   }
+  const sedes = [...new Set(estado.pantallas.map((p) => p.sede))].map((sede) => [sede, estado.pantallas.filter((p) => p.sede === sede)]);
+  const hoy = new Date();
+  const dias = Array.from({ length: 7 }, (_, i) => new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i));
   return html`
-    <section class="titular">
-      <h2>Qué se está viendo</h2>
-      <p class="nota">Los cambios llegan solos a cada televisor.</p>
+    <section class="resumen">
+      <div class="titular" id="resumen"></div>
+      <div class="fila">
+        <label class="campo">Ver como si fuera
+          <select data-cambio="simular">
+            ${dias.map((d, i) => html`<option value="${i ? claveFecha(d) : ''}" ${marca(diaSimulado === claveFecha(d) && i ? 'selected' : '')}>${i ? fechaLarga(d) : 'hoy'}</option>`)}
+          </select>
+        </label>
+        <button class="boton" data-accion="todos-programado" hidden>Volver todos a lo programado</button>
+        ${estado.pantallas.length > 1 && html`<button class="boton principal" data-accion="cambiar-ahora">Cambiar varios a la vez</button>`}
+      </div>
     </section>
-    <section class="televisores">
-      ${estado.pantallas.map((p) => html`
+    <div class="sedes">
+      ${sedes.map(([sede, suyos]) => html`
+        <section class="sede" style="--cuantos: ${suyos.length}">
+          ${sedes.length > 1 && html`<h3>${sede || 'Sin sede'}</h3>`}
+          <div class="televisores">${suyos.map(tarjetaTv)}</div>
+        </section>`)}
+    </div>
+    <div class="fila">
+      <button class="boton" data-accion="nueva-tv">Agregar televisor</button>
+      <button class="enlace" data-accion="borrar-todo">Borrar todo y empezar de cero</button>
+    </div>`;
+}
+
+const tarjetaTv = (p) => html`
         <article class="tv" data-tv="${p.id}">
           <div class="tv-cristal"><span class="tv-sin">Sin contenido</span><img alt="" hidden><span class="tv-estado"></span></div>
           <div class="tv-nombre">
@@ -145,13 +188,7 @@ function vistaTelevisores() {
             ${televisores[p.id] && html`<button class="enlace" data-accion="desvincular">Desvincular</button>`}
             <button class="enlace" data-accion="quitar-tv">Quitar</button>
           </div>
-        </article>`)}
-    </section>
-    <div class="fila">
-      <button class="boton" data-accion="nueva-tv">Agregar televisor</button>
-      <button class="enlace" data-accion="borrar-todo">Borrar todo y empezar de cero</button>
-    </div>`;
-}
+        </article>`;
 
 function desdeCuando(momento) {
   const d = new Date(momento);
@@ -168,8 +205,27 @@ function senalDe(pantallaId) {
   return { viva, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle: ultimo.detalle };
 }
 
+// Lo primero que se ve: cuántos televisores funcionan y cuáles hay que revisar.
+function pintarResumen() {
+  if (!$('#resumen')) return;
+  const total = estado.pantallas.length;
+  const vivos = estado.pantallas.filter((p) => senalDe(p.id).viva).length;
+  const nombres = (cuales) => unir(cuales.map((p) => p.nombre));
+  const sinVincular = estado.pantallas.filter((p) => !televisores[p.id]);
+  const sinSenal = estado.pantallas.filter((p) => televisores[p.id] && !senalDe(p.id).viva);
+  const detalle = [
+    sinSenal.length && `Sin señal: ${nombres(sinSenal)}.`,
+    sinVincular.length && `Sin vincular: ${nombres(sinVincular)}.`,
+  ].filter(Boolean).join(' ') || 'Los cambios que hagas les llegan solos.';
+  $('#resumen').innerHTML = pintar(html`
+    <h2>${total === 1 ? (vivos ? 'Tu televisor está encendido' : 'Tu televisor no está dando señal') : `${vivos} de ${total} televisores encendidos`}</h2>
+    <p class="nota">${detalle}</p>`);
+  $('[data-accion=todos-programado]').hidden = total < 2 || !estado.pantallas.some((p) => p.ahora?.hasta > Date.now());
+}
+
 // Actualiza solo lo que está en vivo, para no interrumpir lo que se esté escribiendo.
 function pintarEnVivo() {
+  pintarResumen();
   const momento = momentoActual(estado);
   for (const tarjeta of document.querySelectorAll('[data-tv]')) {
     const pantalla = estado.pantallas.find((p) => p.id === tarjeta.dataset.tv);
@@ -328,7 +384,7 @@ async function subirArchivos(archivos) {
       contar(0);
       const { mini, duracion: segundos } = await analizar(archivo, tipo);
       const id = nuevoId();
-      const trozos = await guardarArchivo(id, archivo, mini, contar);
+      const trozos = await nube.guardarArchivo(id, archivo, mini, contar);
       usado += archivo.size;
       nuevos.push({ id, nombre: original.name.replace(/\.[^.]+$/, ''), tipo, mime: archivo.type, peso: archivo.size, trozos, duracion: segundos, mini });
     } catch (error) {
@@ -339,7 +395,7 @@ async function subirArchivos(archivos) {
   if (nuevos.length) {
     // Si esto falla, los archivos quedan sueltos y limpiarRestos los borra más tarde.
     if (!(await cambiar((e) => { e.medios.push(...nuevos); }))) return { nuevos: [], problemas };
-    for (const m of nuevos) confirmarArchivo(m.id).catch(() => {});
+    for (const m of nuevos) nube.confirmarArchivo(m.id).catch(() => {});
   }
   avisar(problemas.length ? problemas.join(' ') : nuevos.length === 1 ? 'Archivo guardado.' : `${nuevos.length} archivos guardados.`);
   return { nuevos, problemas };
@@ -390,8 +446,8 @@ function subirYElegir(archivos) {
 const fichasDias = (elegidos) => ORDEN_DIAS.map((d) => html`
   <label class="ficha"><input type="checkbox" name="dias" value="${d}" ${marca(elegidos.includes(d) ? 'checked' : '')}>${mayuscula(DIAS[d])}</label>`);
 
-const fichasTv = () => estado.pantallas.map((p) => html`
-  <label class="ficha"><input type="checkbox" name="pantallas" value="${p.id}" checked>${p.nombre}</label>`);
+const fichasTv = (solo) => estado.pantallas.map((p) => html`
+  <label class="ficha"><input type="checkbox" name="pantallas" value="${p.id}" ${marca(!solo || p.id === solo ? 'checked' : '')}>${p.nombre}</label>`);
 
 const frase = (dias) => unir(ORDEN_DIAS.filter((d) => dias.includes(d)).map((d) => DIAS[d]));
 
@@ -510,42 +566,129 @@ function vistaClientes() {
 /* ---------- Entrada y dibujo general ---------- */
 
 function pintarCabecera() {
-  const hoy = new Date();
-  const dias = Array.from({ length: 7 }, (_, i) => new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i));
   $('nav').hidden = !estado;
   $('[data-vista=clientes]').hidden = !acceso.admin;
   $('#sesion').innerHTML = pintar(usuario && html`
-    ${estado?.pantallas.length > 0 && html`
-      <label for="simular">Ver como si fuera</label>
-      <select id="simular" data-cambio="simular">
-        ${dias.map((d, i) => html`<option value="${i ? claveFecha(d) : ''}" ${marca(diaSimulado === claveFecha(d) && i ? 'selected' : '')}>${i ? fechaLarga(d) : 'hoy'}</option>`)}
-      </select>`}
     <span class="correo">${usuario.email}</span>
     <button class="boton" data-accion="salir">Salir</button>`);
 }
 
+const muestraTv = (imagen, clase) => html`<div class="muestra ${clase}"><img src="ejemplos/${imagen}.png" alt=""></div>`;
+
+const vistaPortada = () => html`
+  <section class="portada">
+    <div class="portada-texto">
+      <h2>Los televisores de tu negocio, al día desde el celular</h2>
+      <p>Sube tus promociones y precios, elige en qué pantalla se ven y a qué hora. En el local solo encienden los televisores.</p>
+      <div class="fila">
+        <button class="boton principal" data-accion="entrar">Entrar con Google</button>
+        <a class="boton" href="#tutorial">Ver cómo funciona</a>
+      </div>
+      <p class="portada-nota">Entra con la cuenta de Google con la que te dieron acceso. <a href="tv.html">Este aparato es una pantalla del local</a></p>
+    </div>
+    <div class="portada-muro" aria-hidden="true">
+      ${muestraTv('promo-molida', 'grande')}${muestraTv('precios-del-dia', '')}${muestraTv('fin-de-semana', '')}
+    </div>
+  </section>
+  <ul class="ventajas">
+    <li><strong>Un cambio, todas las pantallas</strong>Cambia un televisor, una sede o todos a la vez.</li>
+    <li><strong>Cada lista a su hora</strong>Programa horarios, fines de semana y festivos.</li>
+    <li><strong>Sigue sin internet</strong>Cada televisor guarda su contenido y lo repite.</li>
+  </ul>`;
+
 // Lo que se ve antes de tener acceso: entrar, esperar o pedir permiso.
-function pintarEntrada(titulo, detalle, boton) {
+function pintarEntrada(...partes) {
+  entrada = partes;
+  if (aparte) return;
+  if (vista === 'guia') return dibujar(); // Se puede leer sin haber entrado.
+  const [titulo, detalle, boton] = entrada;
   pintarCabecera();
-  $('#vista').innerHTML = pintar(html`
+  $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? vistaPortada() : html`
     <section class="panel entrada"><h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
       ${boton && html`<div><button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button></div>`}
-      ${!usuario && html`<a href="tv.html">Este aparato es una pantalla del local</a>`}
     </section>`);
 }
 
-const VISTAS = { televisores: vistaTelevisores, contenido: vistaContenido, programacion: vistaProgramacion, clientes: vistaClientes };
+const VISTAS = {
+  televisores: vistaTelevisores,
+  contenido: vistaContenido,
+  programacion: vistaProgramacion,
+  clientes: vistaClientes,
+  guia: () => vistaGuia(html, { dentro: Boolean(estado), direccionTv: DIRECCION_TV }),
+};
 
 function dibujar() {
-  if (!estado) return;
-  for (const boton of document.querySelectorAll('[data-accion=ir]')) {
+  if (!estado && vista !== 'guia') return;
+  for (const boton of document.querySelectorAll('.cabecera [data-vista]')) {
     if (boton.dataset.vista === vista) boton.setAttribute('aria-current', 'page');
     else boton.removeAttribute('aria-current');
   }
   pintarCabecera();
   $('#vista').innerHTML = pintar(VISTAS[vista]());
-  pintarEnVivo();
+  if (estado) pintarEnVivo();
 }
+
+const redibujar = () => (estado || vista === 'guia' ? dibujar() : pintarEntrada(...entrada));
+
+/* ---------- Práctica: el tutorial usa la página de verdad sin tocar la cuenta ---------- */
+
+const nubeDePractica = {
+  async cambiarEstado(cambio) {
+    const copia = structuredClone(estado);
+    cambio(copia);
+    return copia;
+  },
+  async vincular(codigo, pantallaId) {
+    if (codigo !== CODIGO_PRACTICA) return false;
+    const { listaBase } = estado.pantallas.find((p) => p.id === pantallaId);
+    const senal = (faltan) => { televisores = { [pantallaId]: [{ tv: 'practica', visto: Date.now(), listaId: listaBase, faltan }] }; };
+    senal(2);
+    dibujar();
+    setTimeout(() => { if (aparte && televisores[pantallaId]) { senal(0); pintarEnVivo(); } }, 2500);
+    return true;
+  },
+};
+
+const practica = {
+  ver: () => ({ estado, vista, televisores }),
+  cambiar: (cambio) => cambiar(cambio),
+  foto: () => structuredClone({ estado, vista, televisores, listaAbierta }),
+  reponer: (foto) => { ({ estado, vista, televisores, listaAbierta } = structuredClone(foto)); dibujar(); },
+  empezar() {
+    aparte ??= { estado, televisores, vista, listaAbierta, diaSimulado };
+    nube = nubeDePractica;
+    diaSimulado = null;
+    this.reponer({ estado: ESTADO_VACIO, vista: 'televisores', televisores: {}, listaAbierta: null });
+  },
+  terminar() {
+    const lo = aparte;
+    aparte = null;
+    nube = cuenta;
+    ({ estado, televisores, vista, listaAbierta, diaSimulado } = lo);
+    if (estado) poner(estado);
+    redibujar();
+    scrollTo(0, 0);
+  },
+};
+
+const recorrido = crearRecorrido({ html, pintar, practica, direccionTv: DIRECCION_TV });
+
+// El tutorial y la guía tienen su propia dirección: se pueden compartir, y con Atrás se vuelve a donde se estaba.
+function seguirDireccion() {
+  if (location.hash === '#tutorial') {
+    if (!subiendo) return recorrido.abrir();
+    history.replaceState(null, '', location.pathname + location.search);
+    return avisar('Espera a que termine de subir tu archivo y vuelve a abrir el tutorial.');
+  }
+  recorrido.cerrar();
+  if (location.hash === '#guia') {
+    if (vista !== 'guia') vistaAnterior = vista;
+    vista = 'guia';
+  } else if (vista === 'guia') vista = vistaAnterior;
+  redibujar();
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', seguirDireccion);
 
 // Muestra un cuadro y devuelve los datos del formulario, o null si se cancela.
 function preguntar(contenido, boton, { cancelar = 'Cancelar', validar = () => '' } = {}) {
@@ -565,7 +708,8 @@ function preguntar(contenido, boton, { cancelar = 'Cancelar', validar = () => ''
     $('.error', dialogo).textContent = problema;
   });
   dialogo.returnValue = 'no';
-  dialogo.showModal();
+  if (aparte) dialogo.show(); // La máscara del tutorial va por encima.
+  else dialogo.showModal();
   return new Promise((listo) => {
     dialogo.addEventListener('close', () => {
       listo(dialogo.returnValue === 'si' ? new FormData($('form', dialogo)) : null);
@@ -605,7 +749,12 @@ const acciones = {
   },
   salir: () => salir(),
   recargar: () => location.reload(),
-  ir: (b) => { vista = b.dataset.vista; dibujar(); scrollTo(0, 0); },
+  ir: (b) => {
+    if (vista === 'guia') history.replaceState(null, '', location.pathname + location.search);
+    vista = b.dataset.vista;
+    dibujar();
+    scrollTo(0, 0);
+  },
   async ejemplo(b) {
     b.disabled = true;
     try {
@@ -631,7 +780,7 @@ const acciones = {
       const datos = await preguntar(html`
         <h2>Vincular ${nombre}</h2>
         <ol class="pasos">
-          <li>En el televisor abre el navegador y entra a <strong>${DIRECCION_TV}</strong></li>
+          <li>En el televisor abre la app TV Solutions, o el navegador en <strong>${DIRECCION_TV}</strong></li>
           <li>Escribe aquí el código que aparece en la pantalla.</li>
         </ol>
         <label class="campo">Código<input name="codigo" class="codigo" required maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC 234"></label>
@@ -639,7 +788,7 @@ const acciones = {
       if (!datos) return;
       const codigo = datos.get('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '');
       try {
-        if (codigo.length === 6 && await vincular(codigo, id)) return avisar(`${nombre} quedó vinculado. Ya está descargando su contenido.`);
+        if (codigo.length === 6 && await nube.vincular(codigo, id)) return avisar(`${nombre} quedó vinculado. Ya está descargando su contenido.`);
         problema = 'Ese código no sirve o ya venció. Escribe el que se ve ahora en el televisor.';
       } catch (error) {
         problema = explicar(error);
@@ -650,7 +799,7 @@ const acciones = {
     const id = tvDe(b);
     const { nombre } = estado.pantallas.find((p) => p.id === id);
     if (!(await preguntar(html`<h2>¿Desvincular ${nombre}?</h2><p>El televisor borrará su contenido y mostrará un código nuevo. Aquí no se borra nada.</p>`, 'Desvincular'))) return;
-    await intentar(() => Promise.all((televisores[id] ?? []).map((t) => desvincular(t.tv))), 'Desvinculado.');
+    await intentar(() => Promise.all((televisores[id] ?? []).map((t) => nube.desvincular(t.tv))), 'Desvinculado.');
   },
   async 'quitar-tv'(b) {
     const id = tvDe(b);
@@ -664,26 +813,31 @@ const acciones = {
         e[grupo] = e[grupo].filter((r) => r.pantallas.length);
       }
     }, `${nombre} se quitó.`);
-    if (bien) await intentar(() => Promise.all(aparatos.map((t) => desvincular(t.tv))));
+    if (bien) await intentar(() => Promise.all(aparatos.map((t) => nube.desvincular(t.tv))));
   },
   async 'cambiar-ahora'(b) {
-    const id = tvDe(b);
+    const id = b.closest('[data-tv]')?.dataset.tv; // Desde una tarjeta es ese televisor; desde el resumen, todos.
     if (!estado.listas.some((l) => elementosDe(estado, l.id).length)) return avisar('Primero crea una lista con contenido.');
     const datos = await preguntar(html`
-      <h2>Cambiar ${estado.pantallas.find((p) => p.id === id).nombre} ahora</h2>
+      <h2>${id ? `Cambiar ${estado.pantallas.find((p) => p.id === id).nombre} ahora` : 'Cambiar varios a la vez'}</h2>
+      <fieldset ${marca(estado.pantallas.length > 1 ? '' : 'hidden')}><legend>Televisores</legend><div class="fichas">${fichasTv(id)}</div></fieldset>
       <label class="campo">Lista<select name="listaId">${opcionesLista()}</select></label>
       <label class="campo">¿Por cuánto tiempo?
         <select name="horas"><option value="1">1 hora</option><option value="3">3 horas</option><option value="hoy" selected>Lo que queda del día</option></select>
       </label>
-      <p class="nota">Después vuelve solo a lo programado.</p>`, 'Mostrar ahora');
+      <p class="nota">Después vuelve solo a lo programado.</p>`, 'Mostrar ahora', { validar: (d) => d.getAll('pantallas').length ? '' : 'Elige al menos un televisor.' });
     if (!datos) return;
     if (!elementosDe(estado, datos.get('listaId')).length) return avisar('Esa lista está vacía. Agrégale contenido primero.');
     diaSimulado = null; // Este cambio es para hoy de verdad.
     const ahora = new Date();
     const medianoche = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59).getTime();
     const hasta = datos.get('horas') === 'hoy' ? medianoche : Math.min(medianoche, ahora.getTime() + Number(datos.get('horas')) * 3600000);
-    await cambiar(enTv(id, (p) => { p.ahora = { listaId: datos.get('listaId'), hasta }; }), 'Cambiado. El televisor se actualiza solo.');
+    const ids = datos.getAll('pantallas');
+    await cambiar((e) => {
+      for (const p of e.pantallas) if (ids.includes(p.id)) p.ahora = { listaId: datos.get('listaId'), hasta };
+    }, `Cambiado en ${nombresTv(ids)}. Se actualiza solo.`);
   },
+  'todos-programado': () => cambiar((e) => { for (const p of e.pantallas) p.ahora = null; }, 'Todos volvieron a lo programado.'),
   'quitar-ahora': (b) => cambiar(enTv(tvDe(b), (p) => { p.ahora = null; }), 'El televisor volvió a lo programado.'),
 
   'abrir-lista': (b) => { listaAbierta = b.dataset.id; dibujar(); },
@@ -726,7 +880,7 @@ const acciones = {
     const usos = estado.listas.filter((l) => l.elementos.some((x) => x.medioId === medio.id)).map((l) => l.nombre);
     const datos = await preguntar(html`<h2>¿Borrar “${medio.nombre}”?</h2><p>${usos.length ? `También saldrá de ${unir(usos)}.` : 'No está en ninguna lista.'}</p>`, 'Borrar');
     if (!datos) return;
-    await intentar(() => borrarArchivos([medio.id], () => cambiar((e) => {
+    await intentar(() => nube.borrarArchivos([medio.id], () => cambiar((e) => {
       e.medios = e.medios.filter((m) => m.id !== medio.id);
       for (const l of e.listas) l.elementos = l.elementos.filter((x) => x.medioId !== medio.id);
     }, 'Borrado.')));
@@ -738,9 +892,9 @@ const acciones = {
     const aparatos = Object.values(televisores).flat();
     avisar('Borrando…');
     await intentar(async () => {
-      const bien = await borrarArchivos(estado.medios.map((m) => m.id), () => cambiar((e) => Object.assign(e, structuredClone(ESTADO_VACIO))));
+      const bien = await nube.borrarArchivos(estado.medios.map((m) => m.id), () => cambiar((e) => Object.assign(e, structuredClone(ESTADO_VACIO))));
       if (!bien) return;
-      await Promise.all(aparatos.map((t) => desvincular(t.tv)));
+      await Promise.all(aparatos.map((t) => nube.desvincular(t.tv)));
       avisar('Se borró todo.');
     });
   },
@@ -849,12 +1003,12 @@ let dejarDeEscuchar = [];
 alCambiarSesion(async (persona) => {
   for (const parar of dejarDeEscuchar) parar();
   dejarDeEscuchar = [];
-  estado = null;
+  recibir({ estado: null, televisores: {} });
   usuario = persona;
   acceso = { admin: false };
-  televisores = {};
   clientes = [];
-  vista = 'televisores';
+  vistaAnterior = 'televisores';
+  if ((aparte ?? { vista }).vista !== 'guia') recibir({ vista: 'televisores' });
   if (!persona) return pintarEntrada('Entra para manejar tus pantallas', 'Usa la cuenta de Google con la que te dieron acceso.', ['entrar', 'Entrar con Google']);
 
   pintarEntrada('Abriendo tus pantallas…');
@@ -868,18 +1022,27 @@ alCambiarSesion(async (persona) => {
     return pintarEntrada('No se pudo abrir', 'Revisa tu internet e inténtalo otra vez.', ['recargar', 'Volver a intentar']);
   }
 
-  const sinPermiso = () => pintarEntrada('Se perdió la conexión con tu cuenta', 'Vuelve a cargar la página.', ['recargar', 'Volver a cargar']);
+  const sinPermiso = () => {
+    recibir({ estado: null });
+    pintarEntrada('Se perdió la conexión con tu cuenta', 'Vuelve a cargar la página.', ['recargar', 'Volver a cargar']);
+  };
+  let primera = true;
   dejarDeEscuchar.push(
     alCambiarEstado((nuevo) => {
-      const primera = !estado;
-      poner(nuevo);
-      dibujar();
-      if (primera) limpiarRestos(nuevo).catch((error) => console.warn('No se pudo limpiar', error));
+      if (aparte) recibir({ estado: nuevo });
+      else {
+        poner(nuevo);
+        dibujar();
+      }
+      if (!primera) return;
+      primera = false;
+      limpiarRestos(nuevo).catch((error) => console.warn('No se pudo limpiar', error));
+      if (!nuevo.pantallas.length && !nuevo.medios.length && vista !== 'guia' && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
     }, sinPermiso),
     alCambiarTelevisores((nuevos) => {
       const antes = Object.keys(televisores).sort().join();
-      televisores = nuevos;
-      if (!estado) return;
+      recibir({ televisores: nuevos });
+      if (!estado || aparte) return;
       if (vista === 'televisores' && antes !== Object.keys(nuevos).sort().join()) dibujar();
       else pintarEnVivo();
     }),
@@ -887,5 +1050,6 @@ alCambiarSesion(async (persona) => {
   if (acceso.admin) dejarDeEscuchar.push(alCambiarClientes((nuevos) => { clientes = nuevos; if (vista === 'clientes') dibujar(); }));
 });
 
+if (location.hash === '#tutorial') seguirDireccion();
 setInterval(() => { if (estado) pintarEnVivo(); }, 15000);
 addEventListener('offline', () => avisar('Te quedaste sin internet. Los cambios no se guardarán hasta que vuelva.'));
