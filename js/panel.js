@@ -11,7 +11,7 @@ const MB = 1024 * 1024;
 const MAXIMO_ARCHIVO = 50 * MB; // Para no gastar de golpe el espacio y las descargas gratis.
 const ESPACIO_CUENTA = 500 * MB; // Firestore guarda gratis 1 GB, a repartir entre todos los clientes.
 const SENAL_VIEJA = 11 * 60000; // Los televisores avisan cada 5 minutos; se perdona una señal.
-const DIRECCION_TV = new URL('tv.html', location).href.replace(/^https?:\/\//, '').replace(location.hostname.endsWith('github.io') ? /\.html$/ : '', '');
+const DIRECCION_TV = new URL('.', location).href.replace(/^https?:\/\/|\/$/g, '');
 const TIPOS = { 'video/mp4': 'video', 'video/webm': 'video', 'image/jpeg': 'imagen', 'image/png': 'imagen', 'image/webp': 'imagen' };
 const ORDEN_DIAS = [1, 2, 3, 4, 5, 6, 0];
 
@@ -162,7 +162,7 @@ function senalDe(pantallaId) {
   if (!ultimo) return { viva: false, texto: 'Sin vincular' };
   const viva = Date.now() - ultimo.visto < SENAL_VIEJA;
   if (!viva) return { viva, texto: ultimo.visto ? `Sin señal desde ${desdeCuando(ultimo.visto)}` : 'Esperando su primera señal' };
-  return { viva, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId };
+  return { viva, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle: ultimo.detalle };
 }
 
 // Actualiza solo lo que está en vivo, para no interrumpir lo que se esté escribiendo.
@@ -179,6 +179,7 @@ function pintarEnVivo() {
     tarjeta.classList.toggle('viva', senal.viva);
     tarjeta.classList.toggle('apagada', !senal.viva);
     $('.tv-estado', tarjeta).textContent = senal.texto;
+    $('.tv-estado', tarjeta).title = acceso.admin ? senal.detalle ?? '' : ''; // Al administrador le sirve para dar soporte.
     $('.tv-sin', tarjeta).hidden = Boolean(medio);
     imagen.hidden = !medio;
     if (medio && imagen.getAttribute('src') !== medio.mini) imagen.src = medio.mini;
@@ -517,6 +518,7 @@ function pintarEntrada(titulo, detalle, boton) {
   $('#vista').innerHTML = pintar(html`
     <section class="panel entrada"><h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
       ${boton && html`<div><button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button></div>`}
+      ${!usuario && html`<a href="tv.html">Este aparato es una pantalla del local</a>`}
     </section>`);
 }
 

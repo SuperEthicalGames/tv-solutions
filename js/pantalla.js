@@ -53,6 +53,7 @@ let ultimoFallo = '';
 
 function abrirVideo(nodo, url) {
   return new Promise((listo, fallo) => {
+    if (!nodo.isConnected) return fallo(new Error('el video ya no hacía falta'));
     const reloj = setTimeout(() => fallo(new Error('el video no abrió a tiempo')), ESPERA_VIDEO);
     nodo.oncanplay = () => { clearTimeout(reloj); listo(); };
     nodo.onerror = () => { clearTimeout(reloj); fallo(nodo.error); };
@@ -66,6 +67,51 @@ const comoTexto = (archivo) => new Promise((listo, fallo) => {
   lector.onerror = () => fallo(lector.error);
   lector.readAsDataURL(archivo);
 });
+
+async function cargarVideo(nodo, archivo, url) {
+  nodo.muted = true; // Los navegadores solo dejan arrancar solos los videos sin sonido.
+  nodo.playsInline = true;
+  nodo.preload = 'auto';
+  if (!videoComoTexto) {
+    try {
+      return await abrirVideo(nodo, url);
+    } catch (error) {
+      if (!(error instanceof MediaError)) throw error;
+    }
+  }
+  await abrirVideo(nodo, await comoTexto(archivo));
+  videoComoTexto = true;
+}
+
+function soltarVideo(nodo) {
+  nodo.remove();
+  nodo.removeAttribute('src');
+  nodo.load(); // Suelta el reproductor del televisor para el siguiente.
+}
+
+// Muchos televisores apagan la pantalla si pasan unos minutos sin un video a pantalla completa, y LG no da otra forma de evitarlo.
+// Por eso detrás de lo que está quieto corre un video negro que no se ve.
+const vigia = document.createElement('video');
+vigia.className = 'vigia';
+vigia.loop = true;
+let negro; // { archivo, url }
+let quieto = false; // Lo que se ve ahora no es un video.
+fetch('despierto.mp4').then((r) => r.blob()).then((archivo) => {
+  negro = { archivo, url: URL.createObjectURL(archivo) };
+  vigilar(quieto);
+}).catch(() => {});
+
+function vigilar(activo) {
+  quieto = activo;
+  if (vigia.isConnected && (!activo || vigia.error)) soltarVideo(vigia);
+  if (!activo || !negro) return;
+  if (vigia.isConnected) {
+    if (vigia.paused && vigia.readyState > 2) vigia.play().catch(() => {});
+    return;
+  }
+  document.body.prepend(vigia);
+  cargarVideo(vigia, negro.archivo, negro.url).then(() => vigia.play()).catch((error) => console.warn('No arrancó el video que mantiene encendida la pantalla', error));
+}
 
 // Deja un elemento cargado y oculto, listo para salir sin cortes. Devuelve null si no se puede reproducir.
 async function preparar(elemento) {
@@ -81,26 +127,15 @@ async function preparar(elemento) {
   nodo.className = 'capa';
   nodo.medioId = elemento.medioId;
   nodo.retirar = () => {
-    nodo.remove();
-    if (esVideo) { nodo.removeAttribute('src'); nodo.load(); } // Suelta el reproductor del televisor para el siguiente.
+    if (esVideo) soltarVideo(nodo);
+    else nodo.remove();
     URL.revokeObjectURL(url);
   };
+  if (esVideo) vigilar(false); // Puede que el equipo no aguante dos videos a la vez.
   document.body.prepend(nodo);
   try {
     if (esVideo) {
-      nodo.muted = true; // Los navegadores solo dejan arrancar solos los videos sin sonido.
-      nodo.playsInline = true;
-      nodo.preload = 'auto';
-      if (!videoComoTexto) {
-        try {
-          await abrirVideo(nodo, url);
-          return nodo;
-        } catch (error) {
-          if (!(error instanceof MediaError)) throw error;
-        }
-      }
-      await abrirVideo(nodo, await comoTexto(archivo));
-      videoComoTexto = true;
+      await cargarVideo(nodo, archivo, url);
     } else {
       nodo.src = url;
       await nodo.decode();
@@ -114,6 +149,23 @@ async function preparar(elemento) {
   }
 }
 
+// Deja puesta la última imagen del video mientras abre el siguiente, para que no se vea la pantalla en negro.
+function congelar(video) {
+  const foto = document.createElement('canvas');
+  foto.className = 'capa visible';
+  foto.style.zIndex = video.style.zIndex;
+  foto.width = video.videoWidth;
+  foto.height = video.videoHeight;
+  foto.getContext('2d').drawImage(video, 0, 0);
+  foto.retirar = () => foto.remove();
+  video.after(foto);
+  video.retirar();
+  return foto;
+}
+
+// Cómo le ha ido a este televisor con los videos desde que se abrió la página. Va en la señal.
+const conteo = { completos: 0, trabados: 0, cuadros: 0, perdidos: 0, demora: 0, oculta: 0 };
+
 // Termina cuando acaba el video o el tiempo de la imagen, o antes si cambia la programación.
 function esperarFinal(nodo, elemento) {
   return new Promise((listo) => {
@@ -121,11 +173,19 @@ function esperarFinal(nodo, elemento) {
     const fin = () => { clearTimeout(reloj); listo(); };
     cortar = fin;
     if (elemento.medio.tipo === 'video') {
-      nodo.onended = fin;
-      nodo.onerror = fin;
+      const { totalVideoFrames: antes = 0, droppedVideoFrames: perdidosAntes = 0 } = nodo.getVideoPlaybackQuality?.() ?? {};
+      const trabado = (motivo) => { conteo.trabados++; ultimoFallo = motivo; fin(); };
+      nodo.onended = () => {
+        const { totalVideoFrames = 0, droppedVideoFrames = 0 } = nodo.getVideoPlaybackQuality?.() ?? {};
+        conteo.completos++;
+        conteo.cuadros += totalVideoFrames - antes;
+        conteo.perdidos += droppedVideoFrames - perdidosAntes;
+        fin();
+      };
+      nodo.onerror = () => trabado(nodo.error?.message || `error ${nodo.error?.code}`);
       // Por si el video se traba: seguimos aunque no avise que terminó.
-      reloj = setTimeout(fin, ((nodo.duration || 30) + 5) * 1000);
-      nodo.play().catch(() => setTimeout(fin, 1000)); // La pausa evita pasar de video en video sin parar.
+      reloj = setTimeout(() => trabado(`se detuvo en el segundo ${Math.round(nodo.currentTime)}`), ((nodo.duration || 30) + 5) * 1000);
+      nodo.play().catch((error) => setTimeout(() => trabado(error.message), 1000)); // La pausa evita pasar de video en video sin parar.
     } else {
       reloj = setTimeout(fin, (elemento.segundos || SEGUNDOS_IMAGEN) * 1000);
     }
@@ -154,6 +214,7 @@ async function reproducir() {
   let capa = 0;
   let visible = null;
   let siguiente = null; // { medioId, nodo: Promise }
+  let termino = 0; // Momento en que acabó lo anterior.
 
   const descartarSiguiente = () => {
     siguiente?.nodo.then((n) => n?.retirar());
@@ -167,6 +228,7 @@ async function reproducir() {
       descartarSiguiente();
       visible?.retirar();
       visible = null;
+      vigilar(true); // Así la pantalla sigue encendida cuando llegue el contenido.
       anotarLista(null);
       mensajeSinContenido();
       await Promise.race([pausa(5000), new Promise((fin) => { cortar = fin; })]);
@@ -189,8 +251,7 @@ async function reproducir() {
         visible.currentTime = 0; // Es el mismo video: vuelve a empezar sin abrirlo otra vez.
         nodo = visible;
       } else {
-        visible.retirar();
-        visible = null;
+        visible = congelar(visible);
         nodo = await preparar(elemento);
         if (nodo) unSoloVideo = true; // Solo abrió al quitar el otro: este equipo tampoco puede con dos.
       }
@@ -217,12 +278,15 @@ async function reproducir() {
     nodo.style.zIndex = ++capa;
     nodo.classList.add('visible');
     $('mensaje').hidden = true;
-    const retirado = anterior ? pausa(500).then(anterior.retirar) : Promise.resolve();
+    if (termino) conteo.demora = Math.max(conteo.demora, Date.now() - termino);
+    const retirado = (anterior ? pausa(500).then(anterior.retirar) : Promise.resolve()).then(() => { if (!esVideo) vigilar(true); });
 
+    // Un video no se adelanta si hay que quitar antes otro. Mientras abre, se sigue viendo la imagen anterior.
     const proximo = elementos[(indice + 1) % elementos.length];
-    const esperaTurno = unSoloVideo && esVideo && proximo.medio.tipo === 'video';
+    const esperaTurno = proximo.medio.tipo === 'video' && (unSoloVideo || !esVideo);
     if (!esperaTurno) siguiente = { medioId: proximo.medioId, nodo: retirado.then(() => preparar(proximo)) };
-    await final;
+    await Promise.all([final, retirado]);
+    termino = Date.now();
     indice++;
   }
 }
@@ -334,6 +398,18 @@ async function conectar() {
   uid = sesion.auth.currentUser?.uid;
 }
 
+// Datos para saber a distancia qué le pasa a un televisor.
+function detalleTecnico() {
+  const { completos, trabados, cuadros, perdidos, demora, oculta } = conteo;
+  return [
+    navigator.userAgent.match(/Web0S|Tizen|Android [\d.]+/)?.[0], navigator.userAgent.match(/Chrome\/\d+/)?.[0], `${innerWidth}x${innerHeight}`,
+    document.fullscreenElement ? 'pantalla completa' : 'con barra del navegador',
+    `videos completos ${completos}, trabados ${trabados}, cuadros perdidos ${perdidos} de ${cuadros}, mayor demora ${demora} ms`,
+    vigia.isConnected ? `video negro en el segundo ${Math.round(vigia.currentTime)}${vigia.paused ? ' (detenido)' : ''}` : '',
+    videoComoTexto && 'videos como texto', oculta && `página oculta ${oculta} veces`, ultimoFallo && `último fallo: ${ultimoFallo}`,
+  ].filter(Boolean).join('; ').slice(0, 500);
+}
+
 let ultimaSenal = '';
 let enviando = false;
 /** Le cuenta a la página de control que está encendido, qué lista muestra y cuánto le falta descargar. */
@@ -341,7 +417,7 @@ async function avisarSenal(forzar = false) {
   const senal = JSON.stringify([mostrando, faltan]);
   if (PREVIA || !cuenta || enviando || (!forzar && senal === ultimaSenal)) return;
   enviando = true; // Sin internet el envío queda en espera: así no se acumulan.
-  await nube.updateDoc(nube.doc(db, 'cuentas', cuenta, 'televisores', uid), { visto: nube.serverTimestamp(), listaId: mostrando, faltan })
+  await nube.updateDoc(nube.doc(db, 'cuentas', cuenta, 'televisores', uid), { visto: nube.serverTimestamp(), listaId: mostrando, faltan, detalle: detalleTecnico() })
     .then(() => { ultimaSenal = senal; }, (error) => console.warn('No se pudo enviar la señal', error));
   enviando = false;
   if (ultimaSenal === senal) avisarSenal(); // Por si algo cambió mientras se enviaba.
@@ -445,7 +521,7 @@ addEventListener('keydown', (evento) => { if (evento.key === 'Enter') pantallaCo
 
 const despierta = () => navigator.wakeLock?.request('screen').catch(() => {});
 despierta();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) despierta(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) conteo.oculta++; else despierta(); });
 
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js').catch((error) => console.warn('No se podrá abrir sin internet', error));

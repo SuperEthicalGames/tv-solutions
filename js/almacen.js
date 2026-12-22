@@ -165,13 +165,13 @@ export async function vincular(codigo, pantallaId) {
 
 export const desvincular = (tv) => deleteDoc(enCuenta('televisores', tv));
 
-/** Avisa cada vez que un televisor da señal: { [pantallaId]: [{ tv, visto, listaId, faltan }] } */
+/** Avisa cada vez que un televisor da señal: { [pantallaId]: [{ tv, visto, listaId, faltan, detalle }] } */
 export function alCambiarTelevisores(funcion) {
   return onSnapshot(collection(db, 'cuentas', uid, 'televisores'), (copia) => {
     const porPantalla = {};
     for (const ficha of copia.docs) {
-      const { pantallaId, visto, listaId = null, faltan = 0 } = ficha.data({ serverTimestamps: 'estimate' });
-      (porPantalla[pantallaId] ??= []).push({ tv: ficha.id, visto: visto?.toMillis() ?? 0, listaId, faltan });
+      const { pantallaId, visto, listaId = null, faltan = 0, detalle = '' } = ficha.data({ serverTimestamps: 'estimate' });
+      (porPantalla[pantallaId] ??= []).push({ tv: ficha.id, visto: visto?.toMillis() ?? 0, listaId, faltan, detalle });
     }
     funcion(porPantalla);
   }, () => {});
