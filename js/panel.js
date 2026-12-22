@@ -2,12 +2,16 @@
 import {
   ESTADO_VACIO, alCambiarSesion, entrar, salir, abrirCuenta, alCambiarEstado, limpiarRestos,
   alCambiarTelevisores, alCambiarClientes, agregarCliente, quitarCliente,
+  miPedido, guardarPedido, borrarPedido, alCambiarPedidos, activarPlan,
 } from './almacen.js';
 import * as cuenta from './almacen.js';
 import { DIAS, claveFecha, momentoActual, elementosDe, listaVigente, tramosDelDia, minutosDe, mostrarEn } from './programacion.js';
 import { cargarEjemplo } from './ejemplo.js';
 import { prepararVideo, Rechazo } from './convertir.js';
 import { vistaGuia } from './guia.js';
+import {
+  vistaPlanes, vistaCalculo, describirPlan, cuantosTv, fechaCorta, nuevoVencimiento, finDePrueba, PERIODOS, MAXIMO_TV, DIAS_PRUEBA, DIAS_GRACIA,
+} from './planes.js';
 import { crearRecorrido, CODIGO_PRACTICA } from './recorrido.js';
 
 const MB = 1024 * 1024;
@@ -21,11 +25,17 @@ const ORDEN_DIAS = [1, 2, 3, 4, 5, 6, 0];
 
 let estado = null; // Se llena cuando la persona entra con su cuenta.
 let usuario = null;
-let acceso = { admin: false };
+let acceso = { admin: false, plan: null };
+let pedido = null; // Pedido de quien entró, si no se ha atendido.
+let borrador = {}; // Lo que ya había escrito, si quiere cambiar el pedido.
+let pedidos = []; // Los de todos, para el administrador.
+let eleccion = { televisores: 2, periodo: 'mes' }; // Lo que va marcando en los precios.
 let televisores = {}; // Televisores vinculados a cada pantalla.
 let clientes = [];
-let vista = location.hash === '#guia' ? 'guia' : 'televisores';
-let vistaAnterior = 'televisores'; // A dónde se vuelve al cerrar la guía escrita.
+const PUBLICAS = { '#guia': 'guia', '#planes': 'planes' }; // Se pueden leer sin haber entrado y tienen su propia dirección.
+const esPublica = (nombre) => Object.values(PUBLICAS).includes(nombre);
+let vista = PUBLICAS[location.hash] ?? 'televisores';
+let vistaAnterior = 'televisores'; // A dónde se vuelve al cerrar una de esas.
 let entrada = ['Abriendo…'];
 let listaAbierta = null;
 let diaSimulado = null; // "Ver como si fuera": solo cambia lo que se ve aquí, nunca los televisores.
@@ -219,7 +229,9 @@ function pintarResumen() {
   ].filter(Boolean).join(' ') || 'Los cambios que hagas les llegan solos.';
   $('#resumen').innerHTML = pintar(html`
     <h2>${total === 1 ? (vivos ? 'Tu televisor está encendido' : 'Tu televisor no está dando señal') : `${vivos} de ${total} televisores encendidos`}</h2>
-    <p class="nota">${detalle}</p>`);
+    <p class="nota">${detalle}</p>
+    ${!aparte && acceso.plan && acceso.plan.hasta - Date.now() < 7 * 86400000 && html`
+      <p class="vence">Tu plan ${acceso.plan.hasta < Date.now() ? 'venció' : 'va hasta'} el ${fechaCorta(acceso.plan.hasta)}. <a href="#planes">Renovar</a></p>`}`);
   $('[data-accion=todos-programado]').hidden = total < 2 || !estado.pantallas.some((p) => p.ahora?.hasta > Date.now());
 }
 
@@ -544,8 +556,29 @@ function vistaProgramacion() {
 
 /* ---------- Clientes (solo el administrador) ---------- */
 
+// Para abrir WhatsApp: un celular de Colombia escrito sin indicativo lleva el 57.
+const paraWhatsApp = (telefono) => { const n = telefono.replace(/\D/g, ''); return n.length === 10 ? `57${n}` : n; };
+
+const vistaPedidos = () => pedidos.length > 0 && html`
+    <section class="panel">
+      <div class="titular">
+        <h2>${pedidos.length === 1 ? 'Un pedido por atender' : `${pedidos.length} pedidos por atender`}</h2>
+        <p class="nota">Escríbeles, confirma el pago y actívalos aquí. Reciben acceso al instante.</p>
+      </div>
+      <ul class="reglas">
+        ${pedidos.map((p) => { const yaEsta = clientes.some((c) => c.correo === p.correo); return html`
+          <li><span><strong>${p.negocio}</strong>, ${p.ciudad}<br><span class="nota">${describirPlan(p)}. ${p.correo}. ${yaEsta ? 'Ya es cliente.' : ''}</span></span>
+          <span class="acciones">
+            <a class="enlace" href="https://wa.me/${paraWhatsApp(p.telefono)}" target="_blank" rel="noopener">WhatsApp ${p.telefono}</a>
+            ${!yaEsta && html`<button class="enlace" data-accion="activar-prueba" data-id="${p.correo}">Dar ${DIAS_PRUEBA} días gratis</button>`}
+            <button class="enlace" data-accion="registrar-pago" data-id="${p.correo}">Registrar pago</button>
+            <button class="enlace" data-accion="descartar-pedido" data-id="${p.correo}">Descartar</button>
+          </span></li>`; })}
+      </ul>
+    </section>`;
+
 function vistaClientes() {
-  return html`
+  return html`${vistaPedidos()}
     <section class="panel">
       <div class="titular">
         <h2>Clientes con acceso</h2>
@@ -553,8 +586,10 @@ function vistaClientes() {
       </div>
       <ul class="reglas">
         ${clientes.map((c) => html`
-          <li><span><strong>${c.correo}</strong>${c.admin && ', administrador'}</span>
-          ${!c.admin && html`<button class="enlace" data-accion="quitar-cliente" data-id="${c.correo}">Quitar acceso</button>`}</li>`)}
+          <li><span><strong>${c.plan?.negocio || c.correo}</strong>${c.admin && ', administrador'}
+            <br><span class="nota">${c.plan ? `${c.plan.negocio ? `${c.correo}. ` : ''}${describirPlan(c.plan)}. ${c.plan.hasta < Date.now() ? 'Venció' : 'Pagado hasta'} el ${fechaCorta(c.plan.hasta)}.` : 'Sin límite ni vencimiento.'}</span></span>
+          ${!c.admin && html`<span class="acciones"><button class="enlace" data-accion="registrar-pago" data-id="${c.correo}">Registrar pago</button>
+            <button class="enlace" data-accion="quitar-cliente" data-id="${c.correo}">Quitar acceso</button></span>`}</li>`)}
       </ul>
       <form class="fila" data-formulario="cliente">
         <label class="campo">Correo de Google del cliente<input type="email" name="correo" required maxlength="120" placeholder="nombre@gmail.com"></label>
@@ -568,6 +603,8 @@ function vistaClientes() {
 function pintarCabecera() {
   $('nav').hidden = !estado;
   $('[data-vista=clientes]').hidden = !acceso.admin;
+  $('#precios').hidden = Boolean(estado && !acceso.plan);
+  $('#precios').textContent = acceso.plan ? 'Mi plan' : 'Precios';
   $('#sesion').innerHTML = pintar(usuario && html`
     <span class="correo">${usuario.email}</span>
     <button class="boton" data-accion="salir">Salir</button>`);
@@ -583,8 +620,9 @@ const vistaPortada = () => html`
       <div class="fila">
         <button class="boton principal" data-accion="entrar">Entrar con Google</button>
         <a class="boton" href="#tutorial">Ver cómo funciona</a>
+        <a class="boton" href="#planes">Ver precios</a>
       </div>
-      <p class="portada-nota">Entra con la cuenta de Google con la que te dieron acceso. <a href="tv.html">Este aparato es una pantalla del local</a></p>
+      <p class="portada-nota">¿Todavía no tienes cuenta? <a href="#planes">Pruébala gratis</a>. <a href="tv.html">Este aparato es una pantalla del local</a></p>
     </div>
     <div class="portada-muro" aria-hidden="true">
       ${muestraTv('promo-molida', 'grande')}${muestraTv('precios-del-dia', '')}${muestraTv('fin-de-semana', '')}
@@ -600,7 +638,7 @@ const vistaPortada = () => html`
 function pintarEntrada(...partes) {
   entrada = partes;
   if (aparte) return;
-  if (vista === 'guia') return dibujar(); // Se puede leer sin haber entrado.
+  if (esPublica(vista)) return dibujar();
   const [titulo, detalle, boton] = entrada;
   pintarCabecera();
   $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? vistaPortada() : html`
@@ -615,10 +653,11 @@ const VISTAS = {
   programacion: vistaProgramacion,
   clientes: vistaClientes,
   guia: () => vistaGuia(html, { dentro: Boolean(estado), direccionTv: DIRECCION_TV }),
+  planes: () => vistaPlanes(html, marca, { eleccion, usuario, plan: acceso.plan, pedido, datos: { ...acceso.plan, ...borrador } }),
 };
 
 function dibujar() {
-  if (!estado && vista !== 'guia') return;
+  if (!estado && !esPublica(vista)) return;
   for (const boton of document.querySelectorAll('.cabecera [data-vista]')) {
     if (boton.dataset.vista === vista) boton.setAttribute('aria-current', 'page');
     else boton.removeAttribute('aria-current');
@@ -628,7 +667,7 @@ function dibujar() {
   if (estado) pintarEnVivo();
 }
 
-const redibujar = () => (estado || vista === 'guia' ? dibujar() : pintarEntrada(...entrada));
+const redibujar = () => (estado || esPublica(vista) ? dibujar() : pintarEntrada(...entrada));
 
 /* ---------- Práctica: el tutorial usa la página de verdad sin tocar la cuenta ---------- */
 
@@ -681,10 +720,11 @@ function seguirDireccion() {
     return avisar('Espera a que termine de subir tu archivo y vuelve a abrir el tutorial.');
   }
   recorrido.cerrar();
-  if (location.hash === '#guia') {
-    if (vista !== 'guia') vistaAnterior = vista;
-    vista = 'guia';
-  } else if (vista === 'guia') vista = vistaAnterior;
+  const publica = PUBLICAS[location.hash];
+  if (publica) {
+    if (!esPublica(vista)) vistaAnterior = vista;
+    vista = publica;
+  } else if (esPublica(vista)) vista = vistaAnterior;
   redibujar();
   scrollTo(0, 0);
 }
@@ -750,7 +790,7 @@ const acciones = {
   salir: () => salir(),
   recargar: () => location.reload(),
   ir: (b) => {
-    if (vista === 'guia') history.replaceState(null, '', location.pathname + location.search);
+    if (esPublica(vista)) history.replaceState(null, '', location.pathname + location.search);
     vista = b.dataset.vista;
     dibujar();
     scrollTo(0, 0);
@@ -758,16 +798,21 @@ const acciones = {
   async ejemplo(b) {
     b.disabled = true;
     try {
-      await cargarEjemplo(subirArchivos, cambiar);
+      await cargarEjemplo(subirArchivos, cambiar, acceso.plan?.televisores);
       avisar('Listo. Pulsa “Ver aquí” en un televisor.');
     } catch (error) {
       avisar(explicar(error));
     }
     dibujar();
   },
-  'nueva-tv': () => cambiar((e) => {
-    e.pantallas.push({ id: nuevoId(), nombre: `Televisor ${e.pantallas.length + 1}`, sede: '', listaBase: e.listas[0]?.id ?? null, ahora: null });
-  }),
+  'nueva-tv'() {
+    if (!aparte && acceso.plan && estado.pantallas.length >= acceso.plan.televisores) {
+      return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}. Para agregar más, cámbialo en “Mi plan”.`);
+    }
+    return cambiar((e) => {
+      e.pantallas.push({ id: nuevoId(), nombre: `Televisor ${e.pantallas.length + 1}`, sede: '', listaBase: e.listas[0]?.id ?? null, ahora: null });
+    });
+  },
   'abrir-tv': (b) => {
     const id = tvDe(b);
     open(`tv.html?${new URLSearchParams({ tv: id, ...(diaSimulado && { dia: diaSimulado }) })}`, `tv-${id}`, 'width=960,height=540');
@@ -898,6 +943,38 @@ const acciones = {
       avisar('Se borró todo.');
     });
   },
+  'ver-planes': () => { location.hash = '#planes'; },
+  'menos-tv': () => elegirCuantos(eleccion.televisores - 1),
+  'mas-tv': () => elegirCuantos(eleccion.televisores + 1),
+  'cambiar-pedido'() {
+    eleccion = { televisores: pedido.televisores, periodo: pedido.periodo };
+    borrador = pedido;
+    pedido = null;
+    dibujar();
+  },
+  async 'activar-prueba'(b) {
+    const p = pedidos.find((x) => x.correo === b.dataset.id);
+    await intentar(() => activarPlan(p.correo, { ...p, hasta: finDePrueba() }, true), `${p.negocio} ya puede entrar. Tiene ${DIAS_PRUEBA} días gratis.`);
+  },
+  async 'registrar-pago'(b) {
+    const correo = b.dataset.id;
+    const cliente = clientes.find((c) => c.correo === correo);
+    const suyo = pedidos.find((p) => p.correo === correo) ?? cliente?.plan ?? { televisores: 1, periodo: 'mes', negocio: '', ciudad: '', telefono: '' };
+    const datos = await preguntar(html`
+      <h2>Registrar pago de ${suyo.negocio || correo}</h2>
+      <label class="campo">Televisores<input type="number" name="televisores" min="1" max="${MAXIMO_TV}" required value="${suyo.televisores}"></label>
+      <label class="campo">Pagó<select name="periodo">${Object.entries(PERIODOS).map(([clave, nombre]) => html`<option value="${clave}" ${marca(clave === suyo.periodo ? 'selected' : '')}>${nombre}</option>`)}</select></label>
+      <p class="nota">${cliente?.plan?.hasta > Date.now() ? `Se suma a lo que ya tiene, hasta el ${fechaCorta(cliente.plan.hasta)}.` : 'Empieza a contar hoy.'}</p>`, 'Registrar pago');
+    if (!datos) return;
+    const plan = { ...suyo, televisores: Number(datos.get('televisores')), periodo: datos.get('periodo') };
+    plan.hasta = nuevoVencimiento(plan.periodo, cliente?.plan?.hasta);
+    await intentar(() => activarPlan(correo, plan, !cliente), `Listo. Queda pagado hasta el ${fechaCorta(plan.hasta)}.`);
+  },
+  async 'descartar-pedido'(b) {
+    const p = pedidos.find((x) => x.correo === b.dataset.id);
+    if (!(await preguntar(html`<h2>¿Descartar el pedido de ${p.negocio}?</h2><p>Se borran su nombre, ciudad y teléfono. Puede volver a pedirlo.</p>`, 'Descartar'))) return;
+    await intentar(() => borrarPedido(p.correo), 'Pedido descartado.');
+  },
   async 'quitar-cliente'(b) {
     const correo = b.dataset.id;
     if (!(await preguntar(html`<h2>¿Quitarle el acceso a ${correo}?</h2><p>Ya no podrá entrar a cambiar nada. Sus televisores siguen mostrando lo último que dejó.</p>`, 'Quitar acceso'))) return;
@@ -905,7 +982,16 @@ const acciones = {
   },
 };
 
+// En los precios se redibuja solo el valor, para no borrar lo que se esté escribiendo.
+function elegirCuantos(cuantos) {
+  eleccion.televisores = Math.min(MAXIMO_TV, Math.max(1, Math.round(cuantos) || 1));
+  $('#cuantos-tv').value = eleccion.televisores;
+  $('#calculo').innerHTML = pintar(vistaCalculo(html, eleccion));
+}
+
 const cambios = {
+  'cuantos-tv': (c) => elegirCuantos(Number(c.value)),
+  periodo: (c) => { eleccion.periodo = c.value; elegirCuantos(eleccion.televisores); },
   async 'tv-nombre'(c) {
     const id = tvDe(c);
     await guardarCampo(enTv(id, (p) => { p.nombre = c.value.trim() || p.nombre; }));
@@ -977,6 +1063,7 @@ document.addEventListener('submit', (evento) => {
     if (clientes.some((c) => c.correo === correo)) return avisar('Ese correo ya tiene acceso.');
     return intentar(() => agregarCliente(correo), `Listo. ${correo} ya puede entrar.`);
   }
+  if (nombre === 'pedido') return enviarPedido(datos);
   let resultado = formularios[nombre](datos);
   if (Array.isArray(resultado)) {
     const [grupo, regla] = resultado;
@@ -986,6 +1073,16 @@ document.addEventListener('submit', (evento) => {
   }
   avisar(resultado);
 });
+
+async function enviarPedido(datos) {
+  const texto = (campo) => datos.get(campo).trim();
+  const nuevo = { ...eleccion, negocio: texto('negocio'), ciudad: texto('ciudad'), telefono: texto('telefono') };
+  if (nuevo.telefono.replace(/\D/g, '').length < 7) return avisar('Revisa el número de WhatsApp: le faltan cifras.');
+  if (!(await intentar(() => guardarPedido(usuario.email, nuevo)))) return;
+  pedido = nuevo;
+  dibujar();
+  scrollTo(0, 0);
+}
 
 for (const tipo of ['dragover', 'dragleave', 'drop']) {
   document.addEventListener(tipo, (evento) => {
@@ -1005,18 +1102,30 @@ alCambiarSesion(async (persona) => {
   dejarDeEscuchar = [];
   recibir({ estado: null, televisores: {} });
   usuario = persona;
-  acceso = { admin: false };
+  acceso = { admin: false, plan: null };
+  pedido = null;
+  borrador = {};
+  pedidos = [];
   clientes = [];
   vistaAnterior = 'televisores';
-  if ((aparte ?? { vista }).vista !== 'guia') recibir({ vista: 'televisores' });
+  if (!esPublica((aparte ?? { vista }).vista)) recibir({ vista: 'televisores' });
   if (!persona) return pintarEntrada('Entra para manejar tus pantallas', 'Usa la cuenta de Google con la que te dieron acceso.', ['entrar', 'Entrar con Google']);
 
   pintarEntrada('Abriendo tus pantallas…');
   try {
     const permiso = await abrirCuenta(persona);
     if (usuario !== persona) return; // Salió mientras cargaba.
-    if (!permiso) return pintarEntrada('Todavía no tienes acceso', `La cuenta ${persona.email} no está autorizada. Pide que la agreguen o entra con otra.`, ['salir', 'Usar otra cuenta']);
+    const vencido = permiso?.plan && Date.now() > permiso.plan.hasta + DIAS_GRACIA * 86400000;
+    if (!permiso || permiso.plan) pedido = await miPedido(persona.email).catch(() => null);
+    if (usuario !== persona) return;
+    if (!permiso) {
+      return pedido
+        ? pintarEntrada('Estamos activando tu cuenta', `Recibimos tu pedido para ${pedido.negocio}. Te escribimos al WhatsApp ${pedido.telefono}.`, ['ver-planes', 'Ver mi pedido'])
+        : pintarEntrada('Todavía no tienes cuenta', `${persona.email} no tiene acceso. Pide una prueba gratis, o entra con la cuenta de Google con la que te registraron.`, ['ver-planes', 'Ver precios y pedir cuenta']);
+    }
     acceso = permiso;
+    if (acceso.plan) eleccion = { televisores: acceso.plan.televisores, periodo: acceso.plan.periodo };
+    if (vencido) return pintarEntrada('Tu plan venció', `Fue el ${fechaCorta(acceso.plan.hasta)}. Tus televisores siguen mostrando lo último que dejaste; al renovar vuelves a poder cambiarlo.`, ['ver-planes', 'Renovar']);
   } catch (error) {
     console.error(error);
     return pintarEntrada('No se pudo abrir', 'Revisa tu internet e inténtalo otra vez.', ['recargar', 'Volver a intentar']);
@@ -1037,7 +1146,7 @@ alCambiarSesion(async (persona) => {
       if (!primera) return;
       primera = false;
       limpiarRestos(nuevo).catch((error) => console.warn('No se pudo limpiar', error));
-      if (!nuevo.pantallas.length && !nuevo.medios.length && vista !== 'guia' && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
+      if (!nuevo.pantallas.length && !nuevo.medios.length && !esPublica(vista) && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
     }, sinPermiso),
     alCambiarTelevisores((nuevos) => {
       const antes = Object.keys(televisores).sort().join();
@@ -1047,7 +1156,12 @@ alCambiarSesion(async (persona) => {
       else pintarEnVivo();
     }),
   );
-  if (acceso.admin) dejarDeEscuchar.push(alCambiarClientes((nuevos) => { clientes = nuevos; if (vista === 'clientes') dibujar(); }));
+  if (acceso.admin) {
+    dejarDeEscuchar.push(
+      alCambiarClientes((nuevos) => { clientes = nuevos; if (vista === 'clientes') dibujar(); }),
+      alCambiarPedidos((nuevos) => { pedidos = nuevos; if (vista === 'clientes') dibujar(); }),
+    );
+  }
 });
 
 if (location.hash === '#tutorial') seguirDireccion();

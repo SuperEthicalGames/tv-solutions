@@ -1,7 +1,7 @@
 // Contenido de muestra para enseñar cómo funciona.
 const ARCHIVOS = ['promo-costilla.mp4', 'precios-del-dia.png', 'promo-molida.png', 'parrillada.mp4', 'fin-de-semana.png'];
 
-export async function cargarEjemplo(subirArchivos, cambiar) {
+export async function cargarEjemplo(subirArchivos, cambiar, cuantos) {
   const archivos = await Promise.all(ARCHIVOS.map(async (nombre) => {
     const respuesta = await fetch(`ejemplos/${nombre}`);
     if (!respuesta.ok) throw new Error(`Falta ejemplos/${nombre}`);
@@ -22,7 +22,7 @@ export async function cargarEjemplo(subirArchivos, cambiar) {
   await cambiar((e) => {
     e.listas.push(promos, precios, finde);
     e.pantallas.push(
-      ...[1, 2, 3, 4].map((n) => ({
+      ...[1, 2, 3, 4].slice(0, cuantos).map((n) => ({
         id: crypto.randomUUID(),
         nombre: `Televisor ${n}`,
         sede: n < 3 ? 'Sede 1' : 'Sede 2',

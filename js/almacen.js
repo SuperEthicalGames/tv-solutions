@@ -1,6 +1,7 @@
 // Lo que la página de control guarda y lee en Firebase.
 //
-//   clientes/{correo}                        quién puede entrar
+//   clientes/{correo}                        quién puede entrar, con cuántos televisores y hasta cuándo
+//   solicitudes/{correo}                     pedidos de cuenta o de renovación sin atender
 //   cuentas/{uid}                            televisores, listas y horarios (un solo documento)
 //   cuentas/{uid}/archivos/{id}              miniatura y datos del archivo
 //   cuentas/{uid}/archivos/{id}/trozos/{n}   el archivo, partido porque cada documento admite 1 MB
@@ -9,7 +10,7 @@
 import {
   conectar, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
   collection, doc, getDoc, getDocs, query, where, onSnapshot, runTransaction, setDoc, updateDoc, deleteDoc, writeBatch,
-  serverTimestamp, Bytes,
+  serverTimestamp, Bytes, Timestamp,
 } from './nube.js';
 import { leerLocal, guardarLocal, borrarLocal } from './local.js';
 
@@ -32,12 +33,18 @@ export function entrar() {
   return signInWithPopup(auth, google);
 }
 
+// Quien no tiene fecha de vencimiento (el administrador, o un acceso dado a mano) no tiene plan ni límite.
+const planDe = (ficha) => {
+  const { hasta, televisores, periodo = 'mes', negocio = '', ciudad = '', telefono = '' } = ficha.data();
+  return hasta ? { hasta: hasta.toMillis(), televisores, periodo, negocio, ciudad, telefono } : null;
+};
+
 /** Prepara la cuenta de quien entró. Devuelve null si su correo no está autorizado. */
 export async function abrirCuenta(usuario) {
   const ficha = await getDoc(doc(db, 'clientes', usuario.email.toLowerCase()));
   if (!ficha.exists()) return null;
   uid = usuario.uid;
-  return { admin: ficha.get('admin') === true };
+  return { admin: ficha.get('admin') === true, plan: planDe(ficha) };
 }
 
 /* ---------- Televisores, listas y horarios ---------- */
@@ -181,8 +188,33 @@ export function alCambiarTelevisores(funcion) {
 
 export function alCambiarClientes(funcion) {
   return onSnapshot(collection(db, 'clientes'), (copia) => {
-    funcion(copia.docs.map((d) => ({ correo: d.id, admin: d.get('admin') === true })));
+    funcion(copia.docs.map((d) => ({ correo: d.id, admin: d.get('admin') === true, plan: planDe(d) })));
   }, () => {});
+}
+
+/* ---------- Pedidos y planes ---------- */
+
+const solicitud = (correo) => doc(db, 'solicitudes', correo.toLowerCase());
+
+export const miPedido = async (correo) => (await getDoc(solicitud(correo))).data() ?? null;
+export const guardarPedido = (correo, pedido) => setDoc(solicitud(correo), { ...pedido, creado: serverTimestamp() });
+export const borrarPedido = (correo) => deleteDoc(solicitud(correo));
+
+/** Solo el administrador. */
+export function alCambiarPedidos(funcion) {
+  return onSnapshot(collection(db, 'solicitudes'), (copia) => {
+    funcion(copia.docs.map((d) => ({ correo: d.id, ...d.data() })));
+  }, () => {});
+}
+
+/** Deja un plan activo hasta esa fecha y da el pedido por atendido. */
+export async function activarPlan(correo, { televisores, periodo, hasta, negocio, ciudad, telefono }, esNuevo) {
+  const lote = writeBatch(db);
+  const plan = { televisores, periodo, hasta: Timestamp.fromMillis(hasta), negocio, ciudad, telefono };
+  if (esNuevo) lote.set(doc(db, 'clientes', correo), { ...plan, alta: serverTimestamp() });
+  else lote.update(doc(db, 'clientes', correo), plan);
+  lote.delete(solicitud(correo));
+  await lote.commit();
 }
 export const agregarCliente = (correo) => setDoc(doc(db, 'clientes', correo), { alta: serverTimestamp() });
 export const quitarCliente = (correo) => deleteDoc(doc(db, 'clientes', correo));
