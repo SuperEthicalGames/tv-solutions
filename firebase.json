@@ -2,7 +2,7 @@
   "hosting": {
     "site": "tvsuper",
     "public": ".",
-    "ignore": ["firebase.json", "README.md", "**/.*"],
+    "ignore": ["firebase.json", "README.md", "**/.*", "**/.*/**"],
     "rewrites": [{ "source": "/tv", "destination": "/tv.html" }],
     "headers": [{ "source": "**", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }]
   }
