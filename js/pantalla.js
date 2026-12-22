@@ -5,6 +5,7 @@ import { listaVigente, elementosDe } from './programacion.js';
 
 const SEGUNDOS_IMAGEN = 10;
 const MINUTO = 60000;
+const ESPERA_VIDEO = 15000;
 const CADA_SENAL = 5 * MINUTO; // Más seguido gastaría el cupo gratis de escrituras de Firestore.
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Sin I, O, 0 ni 1, que se confunden.
 const VACIO = { pantallas: [], medios: [], listas: [], libres: [], franjas: [] };
@@ -45,6 +46,27 @@ function listaQueToca(listo) {
   return necesarios().length && elementosDe(listo, mostrando).length ? mostrando : null;
 }
 
+// Los televisores LG (Web0S) y Samsung (Tizen) solo reproducen un video a la vez: ahí el siguiente se abre cuando termina el anterior.
+let unSoloVideo = /Web0S|Tizen/i.test(navigator.userAgent);
+let videoComoTexto = false; // Hay televisores LG que no abren un video guardado si no se les entrega así.
+let ultimoFallo = '';
+
+function abrirVideo(nodo, url) {
+  return new Promise((listo, fallo) => {
+    const reloj = setTimeout(() => fallo(new Error('el video no abrió a tiempo')), ESPERA_VIDEO);
+    nodo.oncanplay = () => { clearTimeout(reloj); listo(); };
+    nodo.onerror = () => { clearTimeout(reloj); fallo(nodo.error); };
+    nodo.src = url;
+  });
+}
+
+const comoTexto = (archivo) => new Promise((listo, fallo) => {
+  const lector = new FileReader();
+  lector.onload = () => listo(lector.result);
+  lector.onerror = () => fallo(lector.error);
+  lector.readAsDataURL(archivo);
+});
+
 // Deja un elemento cargado y oculto, listo para salir sin cortes. Devuelve null si no se puede reproducir.
 async function preparar(elemento) {
   const archivo = await leerLocal('archivos', elemento.medioId);
@@ -57,18 +79,28 @@ async function preparar(elemento) {
   const nodo = document.createElement(esVideo ? 'video' : 'img');
   const url = URL.createObjectURL(archivo);
   nodo.className = 'capa';
-  nodo.retirar = () => { nodo.remove(); URL.revokeObjectURL(url); };
+  nodo.medioId = elemento.medioId;
+  nodo.retirar = () => {
+    nodo.remove();
+    if (esVideo) { nodo.removeAttribute('src'); nodo.load(); } // Suelta el reproductor del televisor para el siguiente.
+    URL.revokeObjectURL(url);
+  };
   document.body.prepend(nodo);
   try {
     if (esVideo) {
       nodo.muted = true; // Los navegadores solo dejan arrancar solos los videos sin sonido.
       nodo.playsInline = true;
       nodo.preload = 'auto';
-      await new Promise((listo, fallo) => {
-        nodo.oncanplay = listo;
-        nodo.onerror = () => fallo(nodo.error);
-        nodo.src = url;
-      });
+      if (!videoComoTexto) {
+        try {
+          await abrirVideo(nodo, url);
+          return nodo;
+        } catch (error) {
+          if (!(error instanceof MediaError)) throw error;
+        }
+      }
+      await abrirVideo(nodo, await comoTexto(archivo));
+      videoComoTexto = true;
     } else {
       nodo.src = url;
       await nodo.decode();
@@ -76,6 +108,7 @@ async function preparar(elemento) {
     return nodo;
   } catch (error) {
     console.warn(`No se pudo reproducir "${elemento.medio.nombre}"`, error);
+    ultimoFallo = error?.message || `error ${error?.code}`;
     nodo.retirar();
     return null;
   }
@@ -92,7 +125,7 @@ function esperarFinal(nodo, elemento) {
       nodo.onerror = fin;
       // Por si el video se traba: seguimos aunque no avise que terminó.
       reloj = setTimeout(fin, ((nodo.duration || 30) + 5) * 1000);
-      nodo.play().catch(fin);
+      nodo.play().catch(() => setTimeout(fin, 1000)); // La pausa evita pasar de video en video sin parar.
     } else {
       reloj = setTimeout(fin, (elemento.segundos || SEGUNDOS_IMAGEN) * 1000);
     }
@@ -144,15 +177,31 @@ async function reproducir() {
     const elementos = elementosDe(listo, listaId);
     const elemento = elementos[indice % elementos.length];
     if (siguiente && siguiente.medioId !== elemento.medioId) descartarSiguiente();
-    const nodo = await (siguiente?.nodo ?? preparar(elemento));
+    const esVideo = elemento.medio.tipo === 'video';
+    const trasVideo = esVideo && visible?.tagName === 'VIDEO';
+    let nodo = null;
+    if (siguiente) nodo = await siguiente.nodo;
+    else if (!(unSoloVideo && trasVideo)) nodo = await preparar(elemento);
     siguiente = null;
+
+    if (!nodo && trasVideo) {
+      if (unSoloVideo && visible.medioId === elemento.medioId && !visible.error) {
+        visible.currentTime = 0; // Es el mismo video: vuelve a empezar sin abrirlo otra vez.
+        nodo = visible;
+      } else {
+        visible.retirar();
+        visible = null;
+        nodo = await preparar(elemento);
+        if (nodo) unSoloVideo = true; // Solo abrió al quitar el otro: este equipo tampoco puede con dos.
+      }
+    }
 
     if (!nodo) {
       indice++;
       if (++fallos >= elementos.length) {
         visible?.retirar();
         visible = null;
-        mensaje('No se pudo reproducir', 'Ningún archivo de esta lista funciona en este televisor. Expórtalos como MP4 (H.264) o JPG.');
+        mensaje('No se pudo reproducir', `Ningún archivo de esta lista funciona en este televisor. Expórtalos como MP4 (H.264) o JPG. Detalle: ${ultimoFallo}, ${navigator.userAgent.match(/Chrome\/\d+/)?.[0] ?? 'otro navegador'}.`);
         await pausa(5000);
         fallos = 0;
       }
@@ -161,17 +210,18 @@ async function reproducir() {
 
     fallos = 0;
     anotarLista(listaId);
-    const anterior = visible;
+    const anterior = visible === nodo ? null : visible;
     visible = nodo;
     const final = esperarFinal(nodo, elemento);
     // Aparece encima del anterior, que se retira cuando ya no se ve: así no hay parpadeo.
     nodo.style.zIndex = ++capa;
     nodo.classList.add('visible');
     $('mensaje').hidden = true;
-    if (anterior) setTimeout(anterior.retirar, 500);
+    const retirado = anterior ? pausa(500).then(anterior.retirar) : Promise.resolve();
 
     const proximo = elementos[(indice + 1) % elementos.length];
-    siguiente = { medioId: proximo.medioId, nodo: preparar(proximo) };
+    const esperaTurno = unSoloVideo && esVideo && proximo.medio.tipo === 'video';
+    if (!esperaTurno) siguiente = { medioId: proximo.medioId, nodo: retirado.then(() => preparar(proximo)) };
     await final;
     indice++;
   }
