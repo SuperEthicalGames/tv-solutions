@@ -10,17 +10,21 @@
     if (/Web0S|Tizen|SMART-?TV|VIDAA|GoogleTV|Google TV|Android TV|BRAVIA|AFT[A-Z]|CrKey|HbbTV/i.test(navigator.userAgent)) location.replace('tv.html');
   </script>
   <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400..800&display=swap">
   <link rel="stylesheet" href="css/panel.css">
+  <link rel="stylesheet" href="css/recorrido.css">
 </head>
 <body>
   <header class="cabecera">
     <h1>TV Solutions</h1>
     <nav aria-label="Secciones" hidden>
-      <button type="button" data-accion="ir" data-vista="televisores">Televisores</button>
-      <button type="button" data-accion="ir" data-vista="contenido">Contenido</button>
-      <button type="button" data-accion="ir" data-vista="programacion">Programación</button>
-      <button type="button" data-accion="ir" data-vista="clientes" hidden>Clientes</button>
+      <button type="button" data-accion="ir" data-vista="televisores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8"/></svg>Televisores</button>
+      <button type="button" data-accion="ir" data-vista="contenido"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>Contenido</button>
+      <button type="button" data-accion="ir" data-vista="programacion"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Programación</button>
+      <button type="button" data-accion="ir" data-vista="clientes" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.500-6 8-6s8 2 8 6"/></svg>Clientes</button>
     </nav>
+    <a class="enlace-tutorial" href="#tutorial">Tutorial</a>
     <div id="sesion" class="sesion"></div>
   </header>
   <main id="vista"><section class="panel entrada"><h2>Abriendo…</h2></section></main>
