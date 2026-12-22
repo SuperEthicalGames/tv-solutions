@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>TV Solutions</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/panel.css">
+</head>
+<body>
+  <header class="cabecera">
+    <h1>TV Solutions</h1>
+    <nav aria-label="Secciones" hidden>
+      <button type="button" data-accion="ir" data-vista="televisores">Televisores</button>
+      <button type="button" data-accion="ir" data-vista="contenido">Contenido</button>
+      <button type="button" data-accion="ir" data-vista="programacion">Programación</button>
+      <button type="button" data-accion="ir" data-vista="clientes" hidden>Clientes</button>
+    </nav>
+    <div id="sesion" class="sesion"></div>
+  </header>
+  <main id="vista"><section class="panel entrada"><h2>Abriendo…</h2></section></main>
+  <dialog id="dialogo"></dialog>
+  <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+  <script type="module" src="js/panel.js"></script>
+</body>
+</html>
