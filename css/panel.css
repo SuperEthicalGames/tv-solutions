@@ -51,6 +51,8 @@ p { max-width: 68ch; }
 .sesion .boton { min-height: 36px; border-color: rgb(255 255 255 / .6); background: none; color: #fff; }
 
 main { max-width: 1240px; margin: 0 auto; padding: 32px 24px 72px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+.pie { display: flex; flex-wrap: wrap; gap: 0 24px; max-width: 1240px; margin: 0 auto; padding: 8px 24px 32px; font-size: .92rem; }
+.pie a { padding: 10px 0; color: var(--suave); }
 .titular { display: grid; gap: 6px; }
 
 /* Controles */
@@ -197,6 +199,7 @@ legend { padding: 0 0 6px; font-size: .92rem; font-weight: 600; }
 .acepta { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; font-size: .95rem; }
 .acepta input { width: 20px; height: 20px; accent-color: var(--rojo); }
 .acepta a, .vence a { color: var(--rojo); font-weight: 600; }
+.problema { color: var(--rojo); font-weight: 600; }
 .vence { justify-self: start; padding: 8px 14px; border-radius: 8px; background: var(--libre); }
 .planes-dudas { max-width: 760px; }
 .reglas .acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 14px; }
@@ -257,7 +260,8 @@ dialog h2 { overflow-wrap: anywhere; }
   .cabecera nav button { flex: 1; flex-direction: column; gap: 3px; min-height: 60px; padding: 0 2px; border-bottom: 0; color: var(--suave); font-size: .8rem; }
   .cabecera nav button:hover { background: none; color: var(--tinta); }
   .cabecera nav [aria-current] { border-top-color: var(--rojo); color: var(--rojo); }
-  main { padding: 20px 16px 96px; gap: 24px; }
+  main { padding: 20px 16px 32px; gap: 24px; }
+  .pie { padding: 8px 16px 88px; }
   .tv { max-width: none; }
   .panel { padding: 18px 16px; }
   .guia { padding: 20px 16px; }
