@@ -4,6 +4,7 @@ const FIREBASE = 'https://www.gstatic.com/firebasejs/13.5.1/'; // La misma versi
 const ARCHIVOS = [
   './', 'tv.html', 'despierto.mp4', 'js/pantalla.js', 'js/programacion.js', 'js/local.js', 'js/nube.js',
   `${FIREBASE}firebase-app.js`, `${FIREBASE}firebase-auth.js`, `${FIREBASE}firebase-firestore.js`,
+  'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs', // La misma versión que js/pantalla.js.
 ];
 const ESPERA = 4000;
 

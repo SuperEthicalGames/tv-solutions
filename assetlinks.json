@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.superethical.tvsolutions.control",
+      "sha256_cert_fingerprints": [
+        "F4:18:84:70:91:53:02:6E:EB:E3:74:F3:AB:B0:F3:0C:94:DB:44:88:25:12:20:64:62:42:EE:78:5B:AC:4D:FC"
+      ]
+    }
+  }
+]
