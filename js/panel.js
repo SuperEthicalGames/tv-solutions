@@ -32,7 +32,10 @@ let pedidos = []; // Los de todos, para el administrador.
 let eleccion = { televisores: 2, periodo: 'mes' }; // Lo que va marcando en los precios.
 let televisores = {}; // Televisores vinculados a cada pantalla.
 let clientes = [];
-const PUBLICAS = { '#guia': 'guia', '#planes': 'planes' }; // Se pueden leer sin haber entrado y tienen su propia dirección.
+// Dentro de la app de Android no hay precios ni compra: Google exige cobrar con su sistema lo que se vende en una app.
+if (new URLSearchParams(location.search).get('app') === 'android' || document.referrer.startsWith('android-app://com.superethical.')) sessionStorage.setItem('app', 'android');
+const EN_APP = sessionStorage.getItem('app') === 'android'; // Solo vale en esa ventana: en el navegador del mismo celular sí salen.
+const PUBLICAS = { '#guia': 'guia', ...(!EN_APP && { '#planes': 'planes' }) }; // Se pueden leer sin haber entrado y tienen su propia dirección.
 const esPublica = (nombre) => Object.values(PUBLICAS).includes(nombre);
 let vista = PUBLICAS[location.hash] ?? 'televisores';
 let vistaAnterior = 'televisores'; // A dónde se vuelve al cerrar una de esas.
@@ -212,7 +215,11 @@ function senalDe(pantallaId) {
   if (!ultimo) return { viva: false, texto: 'Sin vincular' };
   const viva = Date.now() - ultimo.visto < SENAL_VIEJA;
   if (!viva) return { viva, texto: ultimo.visto ? `Sin señal desde ${desdeCuando(ultimo.visto)}` : 'Esperando su primera señal' };
-  return { viva, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle: ultimo.detalle };
+  const { detalle = '' } = ultimo;
+  const noAbren = (detalle.match(/no abren: ([\w,-]+)/)?.[1] ?? '').split(',').map((id) => estado.medios.find((m) => m.id === id)?.nombre).filter(Boolean);
+  const problema = noAbren.length ? `Este televisor no pudo abrir ${unir(noAbren.map((n) => `“${n}”`))} y lo salta. Vuelve a subirlo, o prueba con otro video.`
+    : detalle.includes('no queda espacio en el televisor') ? 'Este televisor no tiene espacio para descargar lo nuevo. Quita videos de sus listas.' : '';
+  return { viva, problema, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle };
 }
 
 // Lo primero que se ve: cuántos televisores funcionan y cuáles hay que revisar.
@@ -231,7 +238,7 @@ function pintarResumen() {
     <h2>${total === 1 ? (vivos ? 'Tu televisor está encendido' : 'Tu televisor no está dando señal') : `${vivos} de ${total} televisores encendidos`}</h2>
     <p class="nota">${detalle}</p>
     ${!aparte && acceso.plan && acceso.plan.hasta - Date.now() < 7 * 86400000 && html`
-      <p class="vence">Tu plan ${acceso.plan.hasta < Date.now() ? 'venció' : 'va hasta'} el ${fechaCorta(acceso.plan.hasta)}. <a href="#planes">Renovar</a></p>`}`);
+      <p class="vence">Tu plan ${acceso.plan.hasta < Date.now() ? 'venció' : 'va hasta'} el ${fechaCorta(acceso.plan.hasta)}.${!EN_APP && html` <a href="#planes">Renovar</a>`}</p>`}`);
   $('[data-accion=todos-programado]').hidden = total < 2 || !estado.pantallas.some((p) => p.ahora?.hasta > Date.now());
 }
 
@@ -255,7 +262,7 @@ function pintarEnVivo() {
     imagen.hidden = !medio;
     if (medio && imagen.getAttribute('src') !== medio.mini) imagen.src = medio.mini;
     $('.tv-ahora', tarjeta).innerHTML = pintar(vigente
-      ? html`${muestra ? 'Muestra' : senal.viva && !diaSimulado ? 'Pasa a' : 'Mostraría'} <strong>${nombreLista(vigente.listaId)}</strong>.<br><span class="nota">${RAZONES[vigente.motivo]}${vigente.motivo === 'ahora' ? ` hasta las ${new Date(pantalla.ahora.hasta).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}` : '.'}</span>`
+      ? html`${muestra ? 'Muestra' : senal.viva && !diaSimulado ? 'Pasa a' : 'Mostraría'} <strong>${nombreLista(vigente.listaId)}</strong>.${senal.problema && html`<br><span class="problema">${senal.problema}</span>`}<br><span class="nota">${RAZONES[vigente.motivo]}${vigente.motivo === 'ahora' ? ` hasta las ${new Date(pantalla.ahora.hasta).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}` : '.'}</span>`
       : html`No tiene nada para mostrar. Elige una lista con contenido.`);
     $('[data-accion=quitar-ahora]', tarjeta).hidden = vigente?.motivo !== 'ahora';
   }
@@ -603,8 +610,9 @@ function vistaClientes() {
 function pintarCabecera() {
   $('nav').hidden = !estado;
   $('[data-vista=clientes]').hidden = !acceso.admin;
-  $('#precios').hidden = Boolean(estado && !acceso.plan);
+  $('#precios').hidden = EN_APP || Boolean(estado && !acceso.plan);
   $('#precios').textContent = acceso.plan ? 'Mi plan' : 'Precios';
+  $('#borrar-cuenta').hidden = !usuario; // Google exige que se pueda pedir desde la app.
   $('#sesion').innerHTML = pintar(usuario && html`
     <span class="correo">${usuario.email}</span>
     <button class="boton" data-accion="salir">Salir</button>`);
@@ -620,9 +628,9 @@ const vistaPortada = () => html`
       <div class="fila">
         <button class="boton principal" data-accion="entrar">Entrar con Google</button>
         <a class="boton" href="#tutorial">Ver cómo funciona</a>
-        <a class="boton" href="#planes">Ver precios</a>
+        ${!EN_APP && html`<a class="boton" href="#planes">Ver precios</a>`}
       </div>
-      <p class="portada-nota">¿Todavía no tienes cuenta? <a href="#planes">Pruébala gratis</a>. <a href="tv.html">Este aparato es una pantalla del local</a></p>
+      <p class="portada-nota">${!EN_APP && html`¿Todavía no tienes cuenta? <a href="#planes">Pruébala gratis</a>. `}<a href="tv.html">Este aparato es una pantalla del local</a></p>
     </div>
     <div class="portada-muro" aria-hidden="true">
       ${muestraTv('promo-molida', 'grande')}${muestraTv('precios-del-dia', '')}${muestraTv('fin-de-semana', '')}
@@ -807,7 +815,7 @@ const acciones = {
   },
   'nueva-tv'() {
     if (!aparte && acceso.plan && estado.pantallas.length >= acceso.plan.televisores) {
-      return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}. Para agregar más, cámbialo en “Mi plan”.`);
+      return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}.${EN_APP ? '' : ' Para agregar más, cámbialo en “Mi plan”.'}`);
     }
     return cambiar((e) => {
       e.pantallas.push({ id: nuevoId(), nombre: `Televisor ${e.pantallas.length + 1}`, sede: '', listaBase: e.listas[0]?.id ?? null, ahora: null });
@@ -1119,13 +1127,14 @@ alCambiarSesion(async (persona) => {
     if (!permiso || permiso.plan) pedido = await miPedido(persona.email).catch(() => null);
     if (usuario !== persona) return;
     if (!permiso) {
+      if (EN_APP && !pedido) return pintarEntrada('Esta cuenta no tiene acceso', `Entraste como ${persona.email}. Usa la cuenta de Google con la que te registraron.`, ['salir', 'Usar otra cuenta']);
       return pedido
-        ? pintarEntrada('Estamos activando tu cuenta', `Recibimos tu pedido para ${pedido.negocio}. Te escribimos al WhatsApp ${pedido.telefono}.`, ['ver-planes', 'Ver mi pedido'])
+        ? pintarEntrada('Estamos activando tu cuenta', `Recibimos tu pedido para ${pedido.negocio}. Te escribimos al WhatsApp ${pedido.telefono}.`, !EN_APP && ['ver-planes', 'Ver mi pedido'])
         : pintarEntrada('Todavía no tienes cuenta', `${persona.email} no tiene acceso. Pide una prueba gratis, o entra con la cuenta de Google con la que te registraron.`, ['ver-planes', 'Ver precios y pedir cuenta']);
     }
     acceso = permiso;
     if (acceso.plan) eleccion = { televisores: acceso.plan.televisores, periodo: acceso.plan.periodo };
-    if (vencido) return pintarEntrada('Tu plan venció', `Fue el ${fechaCorta(acceso.plan.hasta)}. Tus televisores siguen mostrando lo último que dejaste; al renovar vuelves a poder cambiarlo.`, ['ver-planes', 'Renovar']);
+    if (vencido) return pintarEntrada('Tu plan venció', `Fue el ${fechaCorta(acceso.plan.hasta)}. Tus televisores siguen mostrando lo último que dejaste; al renovar vuelves a poder cambiarlo.`, !EN_APP && ['ver-planes', 'Renovar']);
   } catch (error) {
     console.error(error);
     return pintarEntrada('No se pudo abrir', 'Revisa tu internet e inténtalo otra vez.', ['recargar', 'Volver a intentar']);
@@ -1164,6 +1173,7 @@ alCambiarSesion(async (persona) => {
   }
 });
 
+pintarCabecera();
 if (location.hash === '#tutorial') seguirDireccion();
 setInterval(() => { if (estado) pintarEnVivo(); }, 15000);
 addEventListener('offline', () => avisar('Te quedaste sin internet. Los cambios no se guardarán hasta que vuelva.'));

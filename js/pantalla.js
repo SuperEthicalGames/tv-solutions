@@ -6,6 +6,11 @@ import { listaVigente, elementosDe } from './programacion.js';
 const SEGUNDOS_IMAGEN = 10;
 const MINUTO = 60000;
 const ESPERA_VIDEO = 15000;
+const SIN_AVANZAR = 8000; // Un video quieto más de esto se da por trabado.
+const DESCANSO = 30 * MINUTO; // Lo que tarda en volver a intentar un archivo que no abrió.
+const LIVIANO = 7e6;
+const ADELANTO = 20; // Segundos de video que se entregan por adelantado.
+const MEDIABUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs'; // La misma versión que convertir.js y sw.js.
 const CADA_SENAL = 5 * MINUTO; // Más seguido gastaría el cupo gratis de escrituras de Firestore.
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Sin I, O, 0 ni 1, que se confunden.
 const VACIO = { pantallas: [], medios: [], listas: [], libres: [], franjas: [] };
@@ -14,6 +19,7 @@ const parametros = new URLSearchParams(location.search);
 const PREVIA = parametros.has('tv');
 const $ = (id) => document.getElementById(id);
 const pausa = (ms) => new Promise((listo) => setTimeout(listo, ms));
+const cuando = (origen, evento) => new Promise((listo) => origen.addEventListener(evento, listo, { once: true }));
 
 let estado = VACIO;
 let pantallaId = parametros.get('tv');
@@ -39,16 +45,26 @@ function mensaje(titulo, detalle, codigo = '') {
 // El estado contando solo los archivos que ya están en este equipo: así nunca se queda en negro esperando una descarga.
 const estadoListo = () => ({ ...estado, medios: estado.medios.filter((m) => guardados.has(m.id)) });
 
-// Mientras baja lo nuevo sigue con la lista anterior, para que nunca haya una pantalla sin nada en el local.
+// Archivos que este equipo no pudo abrir y hasta cuándo se saltan, para no dejar la pantalla en negro en cada vuelta.
+const malos = new Map();
+const sirve = (elemento) => !(malos.get(elemento.medioId) > Date.now());
+const noAbren = () => estado.medios.filter((m) => malos.get(m.id) > Date.now()).map((m) => m.id);
+
+// Mientras baja lo nuevo, o si nada de lo nuevo abre, sigue con la lista anterior: así nunca hay una pantalla sin nada en el local.
 function listaQueToca(listo) {
-  const vigente = listaVigente(listo, pantallaId);
-  if (vigente) return vigente.listaId;
-  return necesarios().length && elementosDe(listo, mostrando).length ? mostrando : null;
+  const vigente = listaVigente(listo, pantallaId)?.listaId ?? null;
+  const sePuedeVer = (id) => elementosDe(listo, id).some(sirve);
+  if (vigente && sePuedeVer(vigente)) return vigente;
+  if ((vigente || necesarios().length) && sePuedeVer(mostrando)) return mostrando;
+  return vigente;
 }
 
 // Los televisores LG (Web0S) y Samsung (Tizen) solo reproducen un video a la vez: ahí el siguiente se abre cuando termina el anterior.
 let unSoloVideo = /Web0S|Tizen/i.test(navigator.userAgent);
-let videoComoTexto = false; // Hay televisores LG que no abren un video guardado si no se les entrega así.
+let directo = true; // Los LG no abren un video guardado si se les da su dirección: hay que entregarlo por partes o como texto.
+let textoPrimero = false; // Este equipo ya falló al recibir un video por partes.
+let seRepite = true; // Hay LG que no vuelven al principio de un video que ya terminó: ahí se abre otra vez.
+let formaUsada = '';
 let ultimoFallo = '';
 
 function abrirVideo(nodo, url) {
@@ -61,26 +77,98 @@ function abrirVideo(nodo, url) {
   });
 }
 
-const comoTexto = (archivo) => new Promise((listo, fallo) => {
-  const lector = new FileReader();
-  lector.onload = () => listo(lector.result);
-  lector.onerror = () => fallo(lector.error);
-  lector.readAsDataURL(archivo);
-});
+// Todo el archivo de una vez, escrito como texto. Un LG con webOS 25 abrió así uno de 7 MB, pero ninguno de 10 MB o más.
+async function comoTexto(nodo, archivo) {
+  const texto = await new Promise((listo, fallo) => {
+    const lector = new FileReader();
+    lector.onload = () => listo(lector.result);
+    lector.onerror = () => fallo(lector.error);
+    lector.readAsDataURL(archivo);
+  });
+  await abrirVideo(nodo, texto);
+}
+
+// El video se entrega de a pocos, como hacen las apps de películas: el peso no importa y ocupa poca memoria.
+async function porPartes(nodo, archivo) {
+  if (!window.MediaSource) throw new Error('no recibe videos por partes');
+  const { Input, Output, Conversion, BlobSource, StreamTarget, Mp4OutputFormat, ALL_FORMATS } = await import(MEDIABUNNY);
+  const entrada = new Input({ source: new BlobSource(archivo), formats: ALL_FORMATS });
+  const pista = await entrada.getPrimaryVideoTrack();
+  const tipo = `video/mp4; codecs="${await pista.getCodecParameterString()}"`;
+  if (!MediaSource.isTypeSupported(tipo)) throw new Error(`no recibe ${tipo}`);
+
+  const fuente = new MediaSource();
+  const url = URL.createObjectURL(fuente);
+  const abierto = abrirVideo(nodo, url);
+  await Promise.race([cuando(fuente, 'sourceopen'), abierto]);
+  URL.revokeObjectURL(url);
+  const receptor = fuente.addSourceBuffer(tipo);
+  fuente.duration = await pista.computeDuration();
+
+  const hace = async (accion) => {
+    if (!nodo.isConnected || fuente.readyState === 'closed') throw new Error('el video ya no hacía falta');
+    accion();
+    if (receptor.updating) await cuando(receptor, 'updateend');
+  };
+  const recibido = () => (receptor.buffered.length ? receptor.buffered.end(receptor.buffered.length - 1) : 0);
+  const entregar = async ({ data }) => {
+    while (nodo.isConnected && recibido() - nodo.currentTime > ADELANTO) await pausa(500);
+    while (true) {
+      try {
+        return await hace(() => receptor.appendBuffer(data));
+      } catch (error) {
+        if (error.name !== 'QuotaExceededError') throw error;
+        nodo.recortado = true; // Se llenó la memoria del equipo: se suelta lo que ya se vio.
+        if (nodo.currentTime > 2) await hace(() => receptor.remove(0, nodo.currentTime - 1));
+        await pausa(500);
+      }
+    }
+  };
+  const entregarTodo = async () => {
+    const conversion = await Conversion.init({
+      input: entrada,
+      output: new Output({ format: new Mp4OutputFormat({ fastStart: 'fragmented' }), target: new StreamTarget(new WritableStream({ write: entregar })) }),
+      tracks: 'primary',
+      audio: { discard: true }, // Los televisores van sin sonido.
+    });
+    await conversion.execute();
+    fuente.endOfStream();
+  };
+  entregarTodo().catch((error) => {
+    if (!nodo.isConnected) return;
+    console.warn('Se cortó la entrega del video', error);
+    if (fuente.readyState === 'open') fuente.endOfStream('decode'); // Avisa como error del video, y se pasa al siguiente.
+  }).finally(() => entrada.dispose());
+  await abierto;
+}
 
 async function cargarVideo(nodo, archivo, url) {
   nodo.muted = true; // Los navegadores solo dejan arrancar solos los videos sin sonido.
   nodo.playsInline = true;
   nodo.preload = 'auto';
-  if (!videoComoTexto) {
+  if (directo) {
     try {
       return await abrirVideo(nodo, url);
     } catch (error) {
       if (!(error instanceof MediaError)) throw error;
     }
   }
-  await abrirVideo(nodo, await comoTexto(archivo));
-  videoComoTexto = true;
+  const formas = archivo.size <= LIVIANO || textoPrimero ? [comoTexto, porPartes] : [porPartes, comoTexto];
+  let fallo;
+  for (const forma of formas) {
+    if (!nodo.isConnected) break;
+    try {
+      await forma(nodo, archivo);
+      directo = false;
+      if (fallo && forma === comoTexto) textoPrimero = true;
+      formaUsada = forma === porPartes ? 'por partes' : 'como texto';
+      return;
+    } catch (error) {
+      console.warn('No abrió', forma.name, error);
+      fallo = error;
+    }
+  }
+  throw fallo ?? new Error('el video ya no hacía falta');
 }
 
 function soltarVideo(nodo) {
@@ -138,7 +226,7 @@ async function preparar(elemento) {
       await cargarVideo(nodo, archivo, url);
     } else {
       nodo.src = url;
-      await nodo.decode();
+      await Promise.race([nodo.decode(), pausa(ESPERA_VIDEO).then(() => { if (!nodo.complete) throw new Error('la imagen no abrió a tiempo'); })]);
     }
     return nodo;
   } catch (error) {
@@ -170,21 +258,39 @@ const conteo = { completos: 0, trabados: 0, cuadros: 0, perdidos: 0, demora: 0, 
 function esperarFinal(nodo, elemento) {
   return new Promise((listo) => {
     let reloj;
-    const fin = () => { clearTimeout(reloj); listo(); };
+    const fin = () => { clearInterval(reloj); clearTimeout(reloj); listo(); };
     cortar = fin;
     if (elemento.medio.tipo === 'video') {
       const { totalVideoFrames: antes = 0, droppedVideoFrames: perdidosAntes = 0 } = nodo.getVideoPlaybackQuality?.() ?? {};
       const trabado = (motivo) => { conteo.trabados++; ultimoFallo = motivo; fin(); };
-      nodo.onended = () => {
+      const completo = () => {
         const { totalVideoFrames = 0, droppedVideoFrames = 0 } = nodo.getVideoPlaybackQuality?.() ?? {};
         conteo.completos++;
         conteo.cuadros += totalVideoFrames - antes;
         conteo.perdidos += droppedVideoFrames - perdidosAntes;
         fin();
       };
+      nodo.onended = completo;
       nodo.onerror = () => trabado(nodo.error?.message || `error ${nodo.error?.code}`);
-      // Por si el video se traba: seguimos aunque no avise que terminó.
-      reloj = setTimeout(() => trabado(`se detuvo en el segundo ${Math.round(nodo.currentTime)}`), ((nodo.duration || 30) + 5) * 1000);
+      // Por si el video se traba, o no avisa que terminó: se mira cada segundo si avanza.
+      let segundo = nodo.currentTime;
+      let desde = Date.now();
+      let avanzo = false;
+      reloj = setInterval(() => {
+        if (document.hidden) desde = Date.now();
+        if (nodo.currentTime !== segundo) {
+          segundo = nodo.currentTime;
+          desde = Date.now();
+          avanzo = true;
+          return;
+        }
+        const alFinal = nodo.duration - segundo < 0.6;
+        if (Date.now() - desde < (alFinal ? 2000 : SIN_AVANZAR)) return;
+        if (!alFinal) return trabado(`se detuvo en el segundo ${Math.round(segundo)}`);
+        seRepite = false;
+        if (avanzo) completo();
+        else fin();
+      }, 1000);
       nodo.play().catch((error) => setTimeout(() => trabado(error.message), 1000)); // La pausa evita pasar de video en video sin parar.
     } else {
       reloj = setTimeout(fin, (elemento.segundos || SEGUNDOS_IMAGEN) * 1000);
@@ -205,12 +311,15 @@ function mensajeSinContenido() {
   else mensaje(pantalla.nombre, 'Encendido y esperando contenido. Agrega una lista desde la página de control.');
 }
 
+// Si algo inesperado detiene la reproducción, se vuelve a cargar la página. Lo guardado sale otra vez, aun sin internet.
+let limite = Infinity;
+setInterval(() => { if (Date.now() > limite) location.reload(); }, 10000);
+
 let reproduciendo = false;
 async function reproducir() {
   if (reproduciendo) return;
   reproduciendo = true;
   let indice = 0;
-  let fallos = 0;
   let capa = 0;
   let visible = null;
   let siguiente = null; // { medioId, nodo: Promise }
@@ -222,6 +331,7 @@ async function reproducir() {
   };
 
   while (true) {
+    limite = Date.now() + 5 * MINUTO;
     const listo = estadoListo();
     const listaId = listaQueToca(listo);
     if (!listaId) {
@@ -236,7 +346,18 @@ async function reproducir() {
     }
 
     if (listaId !== mostrando) indice = 0;
-    const elementos = elementosDe(listo, listaId);
+    const todos = elementosDe(listo, listaId);
+    const elementos = todos.filter(sirve);
+    if (!elementos.length) {
+      descartarSiguiente();
+      visible?.retirar();
+      visible = null;
+      mensaje('No se pudo reproducir', `Ningún archivo de esta lista funciona en este televisor. Expórtalos como MP4 (H.264) o JPG. Detalle: ${ultimoFallo}, ${navigator.userAgent.match(/Chrome\/\d+/)?.[0] ?? 'otro navegador'}.`);
+      await pausa(5000);
+      for (const e of todos) malos.delete(e.medioId); // No hay nada más que mostrar: se intenta otra vez.
+      continue;
+    }
+
     const elemento = elementos[indice % elementos.length];
     if (siguiente && siguiente.medioId !== elemento.medioId) descartarSiguiente();
     const esVideo = elemento.medio.tipo === 'video';
@@ -247,32 +368,39 @@ async function reproducir() {
     siguiente = null;
 
     if (!nodo && trasVideo) {
-      if (unSoloVideo && visible.medioId === elemento.medioId && !visible.error) {
+      if (unSoloVideo && seRepite && visible.medioId === elemento.medioId && !visible.error && !visible.recortado) {
         visible.currentTime = 0; // Es el mismo video: vuelve a empezar sin abrirlo otra vez.
         nodo = visible;
       } else {
         visible = congelar(visible);
-        nodo = await preparar(elemento);
+        const abriendo = preparar(elemento);
+        // Si se demora, sale una imagen de la lista: en los LG la foto del último cuadro queda negra.
+        const imagen = todos.find((e) => e.medio.tipo === 'imagen');
+        if (imagen && await Promise.race([abriendo.then(() => false), pausa(1500).then(() => true)])) {
+          const relleno = await preparar(imagen);
+          if (relleno) {
+            relleno.style.zIndex = ++capa;
+            relleno.classList.add('visible');
+            visible.retirar();
+            visible = relleno;
+          }
+        }
+        nodo = await abriendo;
         if (nodo) unSoloVideo = true; // Solo abrió al quitar el otro: este equipo tampoco puede con dos.
       }
     }
 
     if (!nodo) {
-      indice++;
-      if (++fallos >= elementos.length) {
-        visible?.retirar();
-        visible = null;
-        mensaje('No se pudo reproducir', `Ningún archivo de esta lista funciona en este televisor. Expórtalos como MP4 (H.264) o JPG. Detalle: ${ultimoFallo}, ${navigator.userAgent.match(/Chrome\/\d+/)?.[0] ?? 'otro navegador'}.`);
-        await pausa(5000);
-        fallos = 0;
-      }
+      malos.set(elemento.medioId, Date.now() + DESCANSO); // Sale de la vuelta por un rato y se avisa a la página de control.
+      avisarSenal();
       continue;
     }
 
-    fallos = 0;
+    malos.delete(elemento.medioId);
     anotarLista(listaId);
     const anterior = visible === nodo ? null : visible;
     visible = nodo;
+    limite = Date.now() + (esVideo ? (nodo.duration || 60) * 2 : elemento.segundos || SEGUNDOS_IMAGEN) * 1000 + 5 * MINUTO;
     const final = esperarFinal(nodo, elemento);
     // Aparece encima del anterior, que se retira cuando ya no se ve: así no hay parpadeo.
     nodo.style.zIndex = ++capa;
@@ -299,7 +427,7 @@ function actualizar() {
 /* ---------- Descarga ---------- */
 
 // Archivos que este televisor puede necesitar, empezando por los que tocan ahora.
-function necesarios() {
+function propios() {
   const pantalla = estado.pantallas.find((p) => p.id === pantallaId);
   if (!pantalla) return [];
   const listas = [
@@ -309,8 +437,10 @@ function necesarios() {
     ...[...estado.libres, ...estado.franjas].filter((r) => r.pantallas.includes(pantallaId)).map((r) => r.listaId),
   ];
   const medios = listas.flatMap((id) => elementosDe(estado, id)).map((e) => e.medio);
-  return [...new Set(medios)].filter((m) => !guardados.has(m.id));
+  return [...new Set(medios)];
 }
+
+const necesarios = () => propios().filter((m) => !guardados.has(m.id));
 
 async function descargar(medio) {
   const numeros = Array.from({ length: medio.trozos }, (_, n) => n);
@@ -333,6 +463,18 @@ async function descargar(medio) {
   await borrarLocal('trozos', trozosDe(medio.id));
   if (!completo) throw new Error(`"${medio.nombre}" llegó incompleto`);
   guardados.add(medio.id);
+  malos.delete(medio.id);
+}
+
+// Si el equipo se llenó, borra lo que ninguna lista de este televisor usa. Devuelve si sirvió de algo.
+async function hacerEspacio() {
+  const usados = new Set(propios().map((m) => m.id));
+  const sobran = [...guardados].filter((id) => !usados.has(id));
+  for (const id of sobran) {
+    guardados.delete(id);
+    await borrarLocal('archivos', id);
+  }
+  return sobran.length > 0;
 }
 
 // Libera el espacio de lo que se borró en la página de control.
@@ -353,6 +495,7 @@ function anotarFaltan(cantidad) {
   avisarSenal();
 }
 
+let sinBajar = ''; // Lo último que no se pudo descargar y por qué.
 let sincronizando = false;
 let otraVez = false;
 let reintento;
@@ -373,9 +516,15 @@ async function sincronizar() {
         if (!medio) break;
         try {
           await descargar(medio);
+          sinBajar = '';
         } catch (error) {
           console.warn(`No se pudo descargar "${medio.nombre}"`, error);
+          const lleno = error?.name === 'QuotaExceededError';
+          if (lleno) await borrarLocal('trozos', trozosDe(medio.id)); // A medias solo ocupa lugar.
+          if (lleno && await hacerEspacio()) continue;
           fallidos.add(medio.id);
+          sinBajar = `${medio.nombre}: ${lleno ? 'no queda espacio en el televisor' : error?.message || error?.name}`;
+          avisarSenal();
         }
         actualizar();
       }
@@ -398,15 +547,18 @@ async function conectar() {
   uid = sesion.auth.currentUser?.uid;
 }
 
-// Datos para saber a distancia qué le pasa a un televisor.
-function detalleTecnico() {
+// Datos para saber a distancia qué le pasa a un televisor. La página de control lee de aquí “no abren”.
+async function detalleTecnico() {
+  const { usage, quota } = await navigator.storage?.estimate?.().catch(() => null) ?? {};
+  const enMB = (bytes) => Math.round(bytes / 1048576);
   const { completos, trabados, cuadros, perdidos, demora, oculta } = conteo;
   return [
     navigator.userAgent.match(/Web0S|Tizen|Android [\d.]+/)?.[0], navigator.userAgent.match(/Chrome\/\d+/)?.[0], `${innerWidth}x${innerHeight}`,
     document.fullscreenElement ? 'pantalla completa' : 'con barra del navegador',
     `videos completos ${completos}, trabados ${trabados}, cuadros perdidos ${perdidos} de ${cuadros}, mayor demora ${demora} ms`,
     vigia.isConnected ? `video negro en el segundo ${Math.round(vigia.currentTime)}${vigia.paused ? ' (detenido)' : ''}` : '',
-    videoComoTexto && 'videos como texto', oculta && `página oculta ${oculta} veces`, ultimoFallo && `último fallo: ${ultimoFallo}`,
+    noAbren().length && `no abren: ${noAbren().slice(0, 5).join(',')}`, sinBajar && `sin bajar ${sinBajar.slice(0, 90)}`,
+    quota && `espacio ${enMB(usage)} de ${enMB(quota)} MB`, formaUsada && `videos ${formaUsada}`, oculta && `página oculta ${oculta} veces`, ultimoFallo && `último fallo: ${ultimoFallo}`,
   ].filter(Boolean).join('; ').slice(0, 500);
 }
 
@@ -414,10 +566,10 @@ let ultimaSenal = '';
 let enviando = false;
 /** Le cuenta a la página de control que está encendido, qué lista muestra y cuánto le falta descargar. */
 async function avisarSenal(forzar = false) {
-  const senal = JSON.stringify([mostrando, faltan]);
+  const senal = JSON.stringify([mostrando, faltan, noAbren(), sinBajar]);
   if (PREVIA || !cuenta || enviando || (!forzar && senal === ultimaSenal)) return;
   enviando = true; // Sin internet el envío queda en espera: así no se acumulan.
-  await nube.updateDoc(nube.doc(db, 'cuentas', cuenta, 'televisores', uid), { visto: nube.serverTimestamp(), listaId: mostrando, faltan, detalle: detalleTecnico() })
+  await nube.updateDoc(nube.doc(db, 'cuentas', cuenta, 'televisores', uid), { visto: nube.serverTimestamp(), listaId: mostrando, faltan, detalle: await detalleTecnico() })
     .then(() => { ultimaSenal = senal; }, (error) => console.warn('No se pudo enviar la señal', error));
   enviando = false;
   if (ultimaSenal === senal) avisarSenal(); // Por si algo cambió mientras se enviaba.
