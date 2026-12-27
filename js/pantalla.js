@@ -8,7 +8,7 @@ const MINUTO = 60000;
 const ESPERA_VIDEO = 15000;
 const SIN_AVANZAR = 8000; // Un video quieto más de esto se da por trabado.
 const DESCANSO = 30 * MINUTO; // Lo que tarda en volver a intentar un archivo que no abrió.
-const LIVIANO = 7e6;
+const LIVIANO = 1e6; // Hasta este peso, un video escrito como texto se repite bien en un LG. Uno de 7 MB se quedó en el último cuadro.
 const ADELANTO = 20; // Segundos de video que se entregan por adelantado.
 const MEDIABUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs'; // La misma versión que convertir.js y sw.js.
 const CADA_SENAL = 5 * MINUTO; // Más seguido gastaría el cupo gratis de escrituras de Firestore.
@@ -63,7 +63,7 @@ function listaQueToca(listo) {
 
 // Los televisores LG (Web0S) y Samsung (Tizen) solo reproducen un video a la vez: ahí el siguiente se abre cuando termina el anterior.
 let unSoloVideo = /Web0S|Tizen/i.test(navigator.userAgent);
-let directo = true; // Los LG no abren un video guardado si se les da su dirección: hay que entregarlo por partes o como texto.
+let directo = !/Web0S/i.test(navigator.userAgent); // Los LG no abren un video guardado si se les da su dirección: hay que entregarlo por partes o como texto.
 let textoPrimero = false; // Este equipo ya falló al recibir un video por partes.
 let seRepite = true; // Hay LG que no vuelven al principio de un video que ya terminó: ahí se abre otra vez.
 let formaUsada = '';
@@ -152,7 +152,7 @@ async function cargarVideo(nodo, archivo, url) {
     try {
       return await abrirVideo(nodo, url);
     } catch (error) {
-      if (!(error instanceof MediaError)) throw error;
+      if (!(error instanceof MediaError) && !unSoloVideo) throw error; // Un televisor puede quedarse esperando sin dar error: ahí también se prueban las otras formas.
     }
   }
   const formas = archivo.size <= LIVIANO || textoPrimero ? [comoTexto, porPartes] : [porPartes, comoTexto];
