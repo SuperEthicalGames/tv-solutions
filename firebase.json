@@ -4,6 +4,9 @@
     "public": ".",
     "ignore": ["firebase.json", "README.md", "**/.*", "**/.*/**"],
     "appAssociation": "NONE",
+    "redirects": [
+      { "source": "/app", "destination": "https://github.com/SuperEthicalGames/tv-solutions/releases/latest/download/TV-Solutions.apk", "type": 302 }
+    ],
     "rewrites": [
       { "source": "/tv", "destination": "/tv.html" },
       { "source": "/.well-known/assetlinks.json", "destination": "/assetlinks.json" }
