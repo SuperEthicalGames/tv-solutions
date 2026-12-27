@@ -2,22 +2,25 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>TV Solutions</title>
-  <script>
-    // En un televisor basta escribir la dirección principal: pasa solo a la pantalla.
-    if (/Web0S|Tizen|SMART-?TV|VIDAA|GoogleTV|Google TV|Android TV|BRAVIA|AFT[A-Z]|CrKey|HbbTV/i.test(navigator.userAgent)) location.replace('tv.html');
-  </script>
-  <link rel="icon" href="data:,">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <title>TV Solutions, de Super Ethical Games</title>
+  <script src="js/televisor.js"></script>
+  <!-- Huellas de las bibliotecas externas: si alguien las altera en el camino, el navegador no las ejecuta.
+       Al cambiar este bloque hay que actualizar su huella en firebase.json; pruebas/revisar.mjs lo comprueba. -->
+  <script type="importmap">{"integrity":{"https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js":"sha384-MfjlSCRB5DyFkO5wROQ+8uZeqep+JTPVb5hYKXHxzkdia7TJzfPCdV9sxoTY6TFP","https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js":"sha384-bJqloEhIHdrx23IaJGxKfpNfnyNCD3rVVoknu//x4yktkvTIiIJwjm6mRCTU5rNj","https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js":"sha384-4ell4VyO4K84XgSsZRvybJ+IZjx9ZR3rVQyTezC6edNw/3eFUiiKCAIao58y9fCb","https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs":"sha384-Beo3SiGBDl8fGofUYw5nV0txFpcr11jjfjtbG4ksUxkJfCNUCI1VfX7uirqYnvAt"}}</script>
+  <link rel="icon" href="img/logo.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400..800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&display=swap">
   <link rel="stylesheet" href="css/panel.css">
   <link rel="stylesheet" href="css/recorrido.css">
 </head>
 <body>
+  <a class="saltar" href="#vista">Saltar al contenido</a>
   <header class="cabecera">
-    <h1>TV Solutions</h1>
+    <h1 class="marca"><img src="img/logo.svg" alt="" width="36" height="36"><span>TV Solutions<small>Super Ethical Games</small></span></h1>
     <nav aria-label="Secciones" hidden>
       <button type="button" data-accion="ir" data-vista="televisores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8"/></svg>Televisores</button>
       <button type="button" data-accion="ir" data-vista="contenido"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>Contenido</button>
@@ -29,13 +32,17 @@
       <a href="#planes" id="precios" data-vista="planes">Precios</a>
     </div>
     <div id="sesion" class="sesion"></div>
+    <div class="trabajando" aria-hidden="true"></div>
   </header>
-  <main id="vista"><section class="panel entrada"><h2>Abriendo…</h2></section></main>
+  <p id="sin-internet" class="sin-internet" role="status" hidden>Estás sin internet. Los cambios no se guardan hasta que vuelva.</p>
+  <main id="vista" tabindex="-1"><section class="cargando"><h2>Abriendo…</h2></section></main>
   <footer class="pie">
+    <p class="pie-marca"><img src="img/logo.svg" alt="" width="28" height="28">Super Ethical Games</p>
+    <a href="condiciones.html">Condiciones</a>
     <a href="privacidad.html">Privacidad</a>
     <a href="privacidad.html#borrar-cuenta" id="borrar-cuenta" hidden>Eliminar mi cuenta</a>
   </footer>
-  <dialog id="dialogo"></dialog>
+  <dialog id="dialogo" aria-labelledby="dialogo-titulo"></dialog>
   <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
   <script type="module" src="js/panel.js"></script>
 </body>
