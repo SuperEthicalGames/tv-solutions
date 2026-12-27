@@ -39,9 +39,10 @@ let clientes = [];
 // Dentro de la app de Android no hay precios ni compra: Google exige cobrar con su sistema lo que se vende en una app.
 if (new URLSearchParams(location.search).get('app') === 'android' || document.referrer.startsWith('android-app://com.superethical.')) sessionStorage.setItem('app', 'android');
 const EN_APP = sessionStorage.getItem('app') === 'android'; // Solo vale en esa ventana: en el navegador del mismo celular sí salen.
-const PUBLICAS = { '#guia': 'guia', ...(!EN_APP && { '#planes': 'planes' }) }; // Se pueden leer sin haber entrado y tienen su propia dirección.
-const esPublica = (nombre) => Object.values(PUBLICAS).includes(nombre);
-let vista = PUBLICAS[location.hash] ?? 'televisores';
+const DIRECCIONES = { '#guia': 'guia', ...(!EN_APP && { '#planes': 'planes' }), '#cuenta': 'cuenta' }; // Secciones con dirección propia: con Atrás se vuelve a donde se estaba.
+const conDireccion = (nombre) => Object.values(DIRECCIONES).includes(nombre);
+const limpiarDireccion = () => history.replaceState(null, '', location.pathname + location.search);
+let vista = DIRECCIONES[location.hash] ?? 'televisores';
 let vistaAnterior = 'televisores'; // A dónde se vuelve al cerrar una de esas.
 let entrada = ['Abriendo…'];
 let listaAbierta = null;
@@ -51,6 +52,9 @@ let aparte = null; // Lo de la cuenta mientras dura la práctica.
 const codigoEnDireccion = () => location.hash.match(/^#tv=([A-Z2-9]{6})$/i)?.[1].toUpperCase() ?? null;
 let porVincular = codigoEnDireccion(); // Código que llegó por el QR de un televisor, o por un enlace que mandaron del local.
 let sabeVinculados = false; // Ya llegó de la nube cuáles televisores están vinculados.
+
+// Qué se puede ver antes de tener televisores: la guía y los precios, hasta sin haber entrado; la cuenta, apenas se sabe si tiene acceso.
+const seVe = (nombre) => Boolean(estado) || (conDireccion(nombre) && (nombre !== 'cuenta' || (Boolean(usuario) && entrada.length > 1)));
 
 const nuevoId = () => crypto.randomUUID();
 
@@ -187,7 +191,6 @@ function vistaTelevisores() {
     <div class="fila">
       <button class="boton" data-accion="nueva-tv">Agregar televisor</button>
       ${hayCast() && !aparte && html`<button class="boton" data-accion="abrir-en-tv">Abrir en un televisor de este wifi</button>`}
-      <button class="enlace" data-accion="borrar-todo">Borrar todo y empezar de cero</button>
     </div>`;
 }
 
@@ -628,17 +631,69 @@ function vistaClientes() {
     </section>`;
 }
 
+/* ---------- Cuenta: todo lo que no es de uso diario ---------- */
+
+const opcion = (direccion, titulo, detalle) => html`<li><a href="${direccion}"><strong>${titulo}</strong><span class="nota">${detalle}</span></a></li>`;
+
+// El plan de quien entró. En la app de Android se dice hasta cuándo va, sin precio ni enlace.
+function opcionPlan() {
+  const { plan } = acceso;
+  const hasta = plan && `${plan.hasta < Date.now() ? 'Venció' : 'Va hasta'} el ${fechaCorta(plan.hasta)}.`;
+  if (EN_APP) return plan && html`<p>Plan para ${cuantosTv(plan.televisores)}. ${hasta}</p>`;
+  if (estado && !plan) return false; // Entra sin límite ni vencimiento.
+  return html`<ul class="opciones">${plan ? opcion('#planes', 'Mi plan', `${describirPlan(plan)}. ${hasta}`)
+    : pedido ? opcion('#planes', 'Mi pedido', 'Estamos activando tu cuenta.')
+      : opcion('#planes', 'Precios', `Pide una prueba gratis de ${DIAS_PRUEBA} días.`)}</ul>`;
+}
+
+function vistaCuenta() {
+  const tieneAlgo = estado && [estado.pantallas, estado.medios, estado.listas].some((cosas) => cosas.length);
+  return html`
+    <section class="columnas">
+      <div class="panel">
+        <div class="titular">
+          <h2>Tu cuenta</h2>
+          <p class="correo">${usuario.email}</p>
+          ${acceso.admin && html`<p class="nota">Administrador</p>`}
+        </div>
+        ${opcionPlan()}
+        <div class="fila">
+          <button class="boton" data-accion="salir">Salir</button>
+          ${!estado && html`<button class="boton" data-accion="ir" data-vista="televisores">Volver</button>`}
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Ayuda y documentos</h2>
+        <ul class="opciones">
+          ${opcion('#tutorial', 'Tutorial', 'Practica paso a paso, sin cambiar tus televisores.')}
+          ${opcion('#guia', 'Guía escrita', 'Cómo se hace cada cosa y las dudas más comunes.')}
+          ${opcion('condiciones.html', 'Condiciones', 'Las reglas del servicio.')}
+          ${opcion('privacidad.html', 'Privacidad', 'Qué datos guardamos y para qué.')}
+        </ul>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Borrar</h2>
+      <ul class="opciones borrar">
+        ${tieneAlgo && html`<li><button data-accion="borrar-todo"><strong>Borrar todo y empezar de cero</strong><span class="nota">Se van tus televisores, listas, horarios y archivos. Sigues entrando con tu cuenta.</span></button></li>`}
+        ${opcion('privacidad.html#borrar-cuenta', 'Eliminar mi cuenta', 'Se borran tu cuenta y todos tus datos. Se pide por correo.')}
+      </ul>
+    </section>`; // Google exige que eliminar la cuenta se pueda pedir desde la app.
+}
+
 /* ---------- Entrada y dibujo general ---------- */
 
 function pintarCabecera() {
   $('nav').hidden = !estado;
-  $('[data-vista=clientes]').hidden = !acceso.admin;
-  $('#precios').hidden = EN_APP || Boolean(estado && !acceso.plan);
-  $('#precios').textContent = acceso.plan ? 'Mi plan' : 'Precios';
-  $('#borrar-cuenta').hidden = !usuario; // Google exige que se pueda pedir desde la app.
-  $('#sesion').innerHTML = pintar(usuario && html`
-    <span class="correo">${usuario.email}</span>
-    <button class="boton" data-accion="salir">Salir</button>`);
+  $('nav [data-vista=clientes]').hidden = !acceso.admin;
+  // Quien ya entró encuentra en Cuenta el tutorial, los precios y lo del pie.
+  for (const enlace of document.querySelectorAll('.enlaces a, .pie a')) enlace.hidden = Boolean(usuario) !== (enlace.hash === '#cuenta');
+  if (EN_APP) $('.enlaces [data-vista=planes]').hidden = true;
+  const activa = usuario && conDireccion(vista) ? 'cuenta' : vista;
+  for (const boton of document.querySelectorAll('.cabecera [data-vista]')) {
+    if (boton.dataset.vista === activa) boton.setAttribute('aria-current', 'page');
+    else boton.removeAttribute('aria-current');
+  }
 }
 
 // La portada es el cubo del logo: la estrella de arriba manda el cambio y los televisores de las dos caras lo muestran a la vez.
@@ -702,13 +757,14 @@ const vistaInvitacion = () => html`
 function pintarEntrada(...partes) {
   entrada = partes;
   if (aparte) return;
-  if (esPublica(vista)) return dibujar();
+  if (seVe(vista)) return dibujar();
   const [titulo, detalle, boton] = entrada;
   pintarCabecera();
   $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? (porVincular ? vistaInvitacion() : vistaPortada())
     : !detalle && !boton ? html`<section class="cargando">${logo()}<h2>${titulo}</h2></section>`
       : html`<section class="panel entrada">${logo()}<h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
         ${boton && html`<button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button>`}
+        ${!['salir', 'recargar'].includes(boton?.[0]) && html`<button class="enlace" data-accion="salir">Usar otra cuenta</button>`}
         ${porVincular && mandarCodigo()}
       </section>`);
 }
@@ -720,15 +776,12 @@ const VISTAS = {
   clientes: vistaClientes,
   guia: () => vistaGuia(html, { dentro: Boolean(estado), direccionTv: DIRECCION_TV }),
   planes: () => vistaPlanes(html, marca, { eleccion, usuario, plan: acceso.plan, pedido, datos: { ...acceso.plan, ...borrador } }),
+  cuenta: vistaCuenta,
 };
 
 let dibujada = null; // La sección que está en pantalla: solo se animan los cambios dentro de la misma.
 function dibujar() {
-  if (!estado && !esPublica(vista)) return;
-  for (const boton of document.querySelectorAll('.cabecera [data-vista]')) {
-    if (boton.dataset.vista === vista) boton.setAttribute('aria-current', 'page');
-    else boton.removeAttribute('aria-current');
-  }
+  if (!seVe(vista)) return;
   pintarCabecera();
   redibujarCon($('#vista'), pintar(VISTAS[vista]()), dibujada === vista && !aparte, () => { if (estado) pintarEnVivo(); });
   dibujada = vista;
@@ -745,7 +798,7 @@ function irA(nueva) {
   }, sentido);
 }
 
-const redibujar = () => (estado || esPublica(vista) ? dibujar() : pintarEntrada(...entrada));
+const redibujar = () => (seVe(vista) ? dibujar() : pintarEntrada(...entrada));
 
 /* ---------- Práctica: el tutorial usa la página de verdad sin tocar la cuenta ---------- */
 
@@ -794,18 +847,18 @@ const practica = {
 
 const recorrido = crearRecorrido({ html, pintar, practica, direccionTv: DIRECCION_TV });
 
-// El tutorial y la guía tienen su propia dirección: se pueden compartir, y con Atrás se vuelve a donde se estaba.
+// Lo que cambia al seguir un enlace de la página o al volver con Atrás.
 function seguirDireccion() {
   if (location.hash === '#tutorial') {
     if (!subiendo) return recorrido.abrir();
-    history.replaceState(null, '', location.pathname + location.search);
+    limpiarDireccion();
     return avisar('Espera a que termine de subir tu archivo y vuelve a abrir el tutorial.');
   }
   recorrido.cerrar();
   porVincular = codigoEnDireccion() ?? porVincular;
-  const publica = PUBLICAS[location.hash];
-  if (publica && !esPublica(vista)) vistaAnterior = vista;
-  irA(publica ?? (esPublica(vista) ? vistaAnterior : vista));
+  const nueva = DIRECCIONES[location.hash];
+  if (nueva && !conDireccion(vista)) vistaAnterior = vista;
+  irA(nueva ?? (conDireccion(vista) ? vistaAnterior : vista));
   atenderEnlace();
 }
 addEventListener('hashchange', seguirDireccion);
@@ -820,7 +873,7 @@ function atenderEnlace() {
   if (!porVincular || !estado || !sabeVinculados || aparte || $('#dialogo').open) return;
   const codigo = porVincular;
   porVincular = null;
-  if (codigoEnDireccion()) history.replaceState(null, '', location.pathname + location.search);
+  if (codigoEnDireccion()) limpiarDireccion();
   elegirParaVincular(codigo);
 }
 
@@ -921,7 +974,7 @@ const acciones = {
   },
   recargar: () => location.reload(),
   ir: (b) => {
-    if (esPublica(vista)) history.replaceState(null, '', location.pathname + location.search);
+    if (conDireccion(vista)) limpiarDireccion();
     irA(b.dataset.vista);
   },
   async ejemplo(b) {
@@ -936,7 +989,7 @@ const acciones = {
   },
   'nueva-tv'() {
     if (!cabeOtro()) {
-      return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}.${EN_APP ? '' : ' Para agregar más, cámbialo en “Mi plan”.'}`);
+      return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}.${EN_APP ? '' : ' Para agregar más, cámbialo en “Cuenta”.'}`);
     }
     return cambiar((e) => { e.pantallas.push(tvNuevo(e, nuevoId())); });
   },
@@ -1352,7 +1405,9 @@ alCambiarSesion(async (persona) => {
   pedidos = [];
   clientes = [];
   vistaAnterior = 'televisores';
-  if (!esPublica((aparte ?? { vista }).vista)) recibir({ vista: 'televisores' });
+  const abierta = (aparte ?? { vista }).vista;
+  if (!conDireccion(abierta) || (abierta === 'cuenta' && !persona)) recibir({ vista: 'televisores' });
+  if (!persona && location.hash === '#cuenta') limpiarDireccion();
   if (!persona) return pintarEntrada('Entra para manejar tus pantallas', 'Usa la cuenta de Google con la que te dieron acceso.', ['entrar', 'Entrar con Google']);
 
   pintarEntrada('Abriendo tus pantallas…');
@@ -1392,7 +1447,7 @@ alCambiarSesion(async (persona) => {
       if (!primera) return;
       primera = false;
       limpiarRestos(nuevo).catch((error) => console.warn('No se pudo limpiar', error));
-      if (!nuevo.pantallas.length && !nuevo.medios.length && !esPublica(vista) && !porVincular && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
+      if (!nuevo.pantallas.length && !nuevo.medios.length && !conDireccion(vista) && !porVincular && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
       atenderEnlace();
     }, sinPermiso),
     alCambiarTelevisores((nuevos) => {

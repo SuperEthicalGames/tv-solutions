@@ -106,7 +106,7 @@ const PASOS = (direccionTv, { pulsar, escribir, elegir, subir, cambiar }) => {
     },
     {
       titulo: 'Listo, ya sabes usarla',
-      texto: 'La práctica se borra al terminar y vuelves a lo tuyo. Puedes repetirla cuando quieras desde “Tutorial”, arriba.',
+      texto: 'La práctica se borra al terminar y vuelves a lo tuyo. Puedes repetirla cuando quieras desde “Tutorial”, que al entrar queda en “Cuenta”.',
       final: true,
     },
   ];
