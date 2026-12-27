@@ -1,3 +1,5 @@
+import { emblema } from './interfaz.js';
+
 // Precios, pedido de cuenta y estado del plan. No hay servidor: el pago va por un enlace y el administrador lo registra en "Clientes".
 
 export const PRECIO = 19900; // Pesos al mes por televisor, con todo incluido.
@@ -80,6 +82,7 @@ const formulario = (html, marca, { eleccion, usuario, datos, tienePlan }) => htm
 
 const recibido = (html, pedido) => html`
   <section class="panel compra">
+    ${emblema('listo')}
     <h3>Recibimos tu pedido</h3>
     <p><strong>${pedido.negocio}</strong>: ${describirPlan(pedido)}.</p>
     <p>Te escribimos al WhatsApp ${pedido.telefono} para ${ENLACE_PAGO ? 'confirmar y ayudarte a instalar' : 'activar tu cuenta y decirte cómo pagar'}.</p>

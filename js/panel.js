@@ -10,9 +10,12 @@ import { cargarEjemplo } from './ejemplo.js';
 import { prepararVideo, Rechazo } from './convertir.js';
 import { vistaGuia } from './guia.js';
 import {
-  vistaPlanes, vistaCalculo, describirPlan, cuantosTv, fechaCorta, nuevoVencimiento, finDePrueba, PERIODOS, MAXIMO_TV, DIAS_PRUEBA, DIAS_GRACIA,
+  vistaPlanes, vistaCalculo, describirPlan, cuantosTv, fechaCorta, pesos, totalDe, nuevoVencimiento, finDePrueba, PERIODOS, MAXIMO_TV, DIAS_PRUEBA, DIAS_GRACIA,
 } from './planes.js';
 import { crearRecorrido, CODIGO_PRACTICA } from './recorrido.js';
+import {
+  $, html, marca, pintar, logo, ESTRELLA, avisar, ocultarAviso, modo, preguntar, confirmar, celebrar, transitar, redibujarCon, trabajando,
+} from './interfaz.js';
 
 const MB = 1024 * 1024;
 const MAXIMO_ARCHIVO = 50 * MB; // Para no gastar de golpe el espacio y las descargas gratis.
@@ -45,14 +48,7 @@ let diaSimulado = null; // "Ver como si fuera": solo cambia lo que se ve aquí, 
 let nube = cuenta; // Dónde se guarda: en la cuenta o, durante el tutorial, en una de práctica.
 let aparte = null; // Lo de la cuenta mientras dura la práctica.
 
-const $ = (selector, raiz = document) => raiz.querySelector(selector);
 const nuevoId = () => crypto.randomUUID();
-
-// Plantillas que escapan todo lo que escribe la persona.
-const marca = (codigo) => ({ codigo });
-const escapar = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const pintar = (v) => (v == null || v === false ? '' : Array.isArray(v) ? v.map(pintar).join('') : v.codigo ?? escapar(v));
-const html = (partes, ...valores) => marca(partes.reduce((t, p, i) => t + p + (i < valores.length ? pintar(valores[i]) : ''), ''));
 
 const lista = (id) => estado.listas.find((l) => l.id === id);
 const nombreLista = (id) => lista(id)?.nombre ?? 'Sin lista';
@@ -68,15 +64,8 @@ const duracionLista = (elementos) => duracion(elementos.reduce((t, e) => t + seg
 const nombresTv = (ids) =>
   ids.length === estado.pantallas.length ? 'todos los televisores' : unir(estado.pantallas.filter((p) => ids.includes(p.id)).map((p) => p.nombre));
 
-let relojAviso;
-function avisar(texto, segundos = Math.max(5, texto.length / 12)) { // Los avisos largos duran lo que se tarda en leerlos.
-  const caja = $('#aviso');
-  caja.textContent = texto;
-  caja.classList.add('visible');
-  clearTimeout(relojAviso);
-  relojAviso = setTimeout(() => caja.classList.remove('visible'), segundos * 1000);
-}
-const avisarAvance = (texto) => avisar(`${texto} No cierres esta página.`, 600); // Se queda hasta el siguiente aviso.
+const avisarAvance = (texto, parte) => avisar(`${texto} No cierres esta página.`, { tipo: 'avance', parte, segundos: 600 }); // Se queda hasta el siguiente aviso.
+const avisarError = (texto) => avisar(texto, { tipo: 'error' });
 
 const poner = (nuevo) => { estado = { ...nuevo, fechaSimulada: diaSimulado }; };
 
@@ -103,19 +92,35 @@ function explicar(error) {
 // Hace algo en la nube y devuelve si salió bien; si no, lo cuenta en pantalla.
 async function intentar(accion, texto) {
   try {
-    await accion();
-    if (texto) avisar(texto);
+    await trabajando(accion());
+    if (texto) avisar(texto, { tipo: 'listo' });
     return true;
   } catch (error) {
-    avisar(explicar(error));
+    avisarError(explicar(error));
     return false;
   }
 }
 
-async function cambiar(cambio, texto) {
-  const bien = await intentar(() => aplicar(cambio), texto);
+/** Guarda un cambio. Con `reponer`, el aviso trae el botón para deshacerlo. */
+async function cambiar(cambio, texto, reponer) {
+  const bien = await intentar(() => aplicar(cambio));
   dibujar();
+  if (bien && texto) avisar(texto, { tipo: 'listo', deshacer: reponer && (() => cambiar(reponer, 'Se deshizo el cambio.')) });
   return bien;
+}
+
+// Saca algo de un grupo y sabe volver a ponerlo donde estaba. Devuelve los dos cambios.
+function sacar(grupo, id) {
+  let lugar;
+  let cosa;
+  return [
+    (e) => {
+      const g = grupo(e) ?? [];
+      lugar = g.findIndex((x) => x.id === id);
+      if (lugar >= 0) [cosa] = g.splice(lugar, 1);
+    },
+    (e) => { if (cosa) grupo(e)?.splice(lugar, 0, cosa); },
+  ];
 }
 
 // Para los campos de texto: guarda sin redibujar, así no se pierde el siguiente clic ni lo que se esté escribiendo.
@@ -141,7 +146,8 @@ const opcionesLista = (elegida, vacia) => [
 function vistaTelevisores() {
   if (!estado.pantallas.length) {
     return html`
-      <section class="panel">
+      <section class="panel bienvenida">
+        ${logo()}
         <h2>Empieza con un ejemplo</h2>
         <p>Carga cuatro televisores con promociones de muestra para ver cómo funciona. Después puedes borrarlo todo y poner lo tuyo.</p>
         <div class="fila">
@@ -181,8 +187,8 @@ function vistaTelevisores() {
 }
 
 const tarjetaTv = (p) => html`
-        <article class="tv" data-tv="${p.id}">
-          <div class="tv-cristal"><span class="tv-sin">Sin contenido</span><img alt="" hidden><span class="tv-estado"></span></div>
+        <article class="tv" data-tv="${p.id}" data-llave="tv-${p.id}">
+          <div class="tv-cristal"><span class="tv-sin">Sin contenido</span><img alt="" hidden><span class="tv-estado"></span><i class="tv-baja" hidden></i></div>
           <div class="tv-nombre">
             <input value="${p.nombre}" aria-label="Nombre del televisor" data-cambio="tv-nombre" maxlength="40">
             <input value="${p.sede}" aria-label="Sede" placeholder="Escribe la sede" data-cambio="tv-sede" maxlength="40">
@@ -219,7 +225,7 @@ function senalDe(pantallaId) {
   const noAbren = (detalle.match(/no abren: ([\w,-]+)/)?.[1] ?? '').split(',').map((id) => estado.medios.find((m) => m.id === id)?.nombre).filter(Boolean);
   const problema = noAbren.length ? `Este televisor no pudo abrir ${unir(noAbren.map((n) => `“${n}”`))} y lo salta. Vuelve a subirlo, o prueba con otro video.`
     : detalle.includes('no queda espacio en el televisor') ? 'Este televisor no tiene espacio para descargar lo nuevo. Quita videos de sus listas.' : '';
-  return { viva, problema, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle };
+  return { viva, problema, bajando: ultimo.faltan > 0, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle };
 }
 
 // Lo primero que se ve: cuántos televisores funcionan y cuáles hay que revisar.
@@ -256,6 +262,7 @@ function pintarEnVivo() {
     const imagen = $('.tv-cristal img', tarjeta);
     tarjeta.classList.toggle('viva', senal.viva);
     tarjeta.classList.toggle('apagada', !senal.viva);
+    $('.tv-baja', tarjeta).hidden = !senal.bajando;
     $('.tv-estado', tarjeta).textContent = senal.texto;
     $('.tv-estado', tarjeta).title = acceso.admin ? senal.detalle ?? '' : ''; // Al administrador le sirve para dar soporte.
     $('.tv-sin', tarjeta).hidden = Boolean(medio);
@@ -288,7 +295,7 @@ function vistaContenido() {
         ${estado.medios.length ? html`
           <div class="medios">
             ${estado.medios.map((m) => html`
-              <div class="medio">
+              <div class="medio" data-llave="medio-${m.id}">
                 <img src="${m.mini}" alt="">
                 <strong title="${m.nombre}">${m.nombre}</strong>
                 <span class="nota">${m.tipo === 'video' ? `Video, ${duracion(m.duracion)}` : 'Imagen'}, ${pesar(m.peso)}</span>
@@ -317,7 +324,7 @@ function vistaContenido() {
           ${elementos.length ? html`
             <ol class="elementos">
               ${elementos.map((e, i) => html`
-                <li class="elemento">
+                <li class="elemento" data-llave="elemento-${e.id}">
                   <img src="${e.medio.mini}" alt="">
                   <div>
                     <strong title="${e.medio.nombre}">${e.medio.nombre}</strong>
@@ -364,8 +371,9 @@ async function analizar(archivo, tipo) {
       nodo.currentTime = Math.min(1, nodo.duration / 2);
       await salto;
     } else {
+      const abierta = cargar(nodo, 'load'); // Con decode() se quedaría esperando si la pestaña está en segundo plano.
       nodo.src = url;
-      await nodo.decode();
+      await abierta;
     }
     const ancho = nodo.videoWidth || nodo.naturalWidth;
     const alto = nodo.videoHeight || nodo.naturalHeight;
@@ -395,11 +403,11 @@ async function subirArchivos(archivos) {
       let archivo = original;
       if (tipo === 'video') {
         avisarAvance(`Revisando ${nombre}…`);
-        archivo = await prepararVideo(original, MAXIMO_ARCHIVO, (parte) => avisarAvance(`Adaptando ${nombre} a los televisores, ${Math.round(parte * 100)} %.`));
+        archivo = await prepararVideo(original, MAXIMO_ARCHIVO, (parte) => avisarAvance(`Adaptando ${nombre} a los televisores, ${Math.round(parte * 100)} %.`, parte));
       }
       if (archivo.size > MAXIMO_ARCHIVO) throw new Rechazo(`pesa ${pesar(archivo.size)} y el máximo es 50 MB.`);
       if (usado + archivo.size > ESPACIO_CUENTA) throw new Rechazo('no cabe: borra contenido viejo para hacer espacio.');
-      const contar = (parte) => avisarAvance(`Subiendo ${nombre}, ${Math.round(parte * 100)} %.`);
+      const contar = (parte) => avisarAvance(`Subiendo ${nombre}, ${Math.round(parte * 100)} %.`, parte);
       contar(0);
       const { mini, duracion: segundos } = await analizar(archivo, tipo);
       const id = nuevoId();
@@ -416,8 +424,16 @@ async function subirArchivos(archivos) {
     if (!(await cambiar((e) => { e.medios.push(...nuevos); }))) return { nuevos: [], problemas };
     for (const m of nuevos) nube.confirmarArchivo(m.id).catch(() => {});
   }
-  avisar(problemas.length ? problemas.join(' ') : nuevos.length === 1 ? 'Archivo guardado.' : `${nuevos.length} archivos guardados.`);
+  avisar(problemas.length ? problemas.join(' ') : nuevos.length === 1 ? 'Archivo guardado.' : `${nuevos.length} archivos guardados.`, { tipo: problemas.length ? 'error' : 'listo' });
   return { nuevos, problemas };
+}
+
+// Qué le espera a cada televisor después de publicar: cuándo se verá, o qué falta para que se vea.
+function cuandoSeVe(pantalla) {
+  const senal = senalDe(pantalla.id);
+  if (!televisores[pantalla.id]) return 'Falta vincularlo';
+  if (!senal.viva) return 'Apagado: se verá cuando lo enciendan';
+  return listaVigente(estado, pantalla.id)?.motivo === 'siempre' ? 'Se verá apenas se descargue' : 'Se verá cuando termine lo programado';
 }
 
 // Pregunta en qué televisores se muestra lo elegido y lo pone ahí.
@@ -427,6 +443,7 @@ async function elegirTelevisores(medioIds, problemas = []) {
   const queEs = uno ? `“${estado.medios.find((m) => m.id === medioIds[0]).nombre}”` : `estos ${medioIds.length} archivos`;
   const datos = await preguntar(html`
     <h2>¿Dónde quieres mostrar ${queEs}?</h2>
+    <div class="tira">${medioIds.slice(0, 4).map((id) => html`<img src="${estado.medios.find((m) => m.id === id).mini}" alt="">`)}${medioIds.length > 4 && html`<span>+${medioIds.length - 4}</span>`}</div>
     ${problemas.map((p) => html`<p class="nota">${p}</p>`)}
     <fieldset><legend>Televisores</legend>
       <div class="fichas">${estado.pantallas.map((p) => html`
@@ -445,10 +462,11 @@ async function elegirTelevisores(medioIds, problemas = []) {
 
   const ids = datos.getAll('pantallas');
   if (!(await cambiar((e) => mostrarEn(e, medioIds, ids, datos.get('modo'))))) return;
-  const esperan = ids.filter((id) => listaVigente(estado, id)?.motivo !== 'siempre');
-  avisar(esperan.length
-    ? `Listo. En ${nombresTv(esperan)} se verá cuando termine lo que tiene programado ahora.`
-    : `Listo. Se verá en ${nombresTv(ids)} apenas termine de descargarse.`);
+  await celebrar({
+    titulo: uno ? 'Publicado' : `${medioIds.length} archivos publicados`,
+    texto: ids.length === 1 ? 'El televisor recibe el cambio solo. No hay que hacer nada en el local.' : 'Los televisores reciben el cambio solos. No hay que hacer nada en el local.',
+    detalles: estado.pantallas.filter((p) => ids.includes(p.id)).map((p) => [p.nombre, cuandoSeVe(p)]),
+  });
 }
 
 // Convertir puede tardar: lo que se agregue mientras tanto espera su turno.
@@ -457,7 +475,7 @@ function subirYElegir(archivos) {
   turno = turno.then(async () => {
     const { nuevos, problemas } = await subirArchivos(archivos);
     await elegirTelevisores(nuevos.map((m) => m.id), problemas);
-  }).catch((error) => avisar(explicar(error)));
+  }).catch((error) => avisarError(explicar(error)));
 }
 
 /* ---------- Programación ---------- */
@@ -493,7 +511,7 @@ function vistaProgramacion() {
       ${estado.libres.length > 0 && html`
         <ul class="reglas libres">
           ${estado.libres.map((r) => html`
-            <li><span><strong>${describirLibre(r)}</strong>: ${nombreLista(r.listaId)}, en ${nombresTv(r.pantallas)}.</span>
+            <li data-llave="regla-${r.id}"><span><strong>${describirLibre(r)}</strong>: ${nombreLista(r.listaId)}, en ${nombresTv(r.pantallas)}.</span>
             <button class="enlace" data-accion="quitar-libre" data-id="${r.id}">Quitar</button></li>`)}
         </ul>`}
       <form class="formulario" data-formulario="libre">
@@ -524,7 +542,7 @@ function vistaProgramacion() {
       ${estado.franjas.length > 0 && html`
         <ul class="reglas">
           ${estado.franjas.map((r) => html`
-            <li><span><strong>${mayuscula(frase(r.dias))}, de ${horaDe(minutosDe(r.desde))} a ${horaDe(minutosDe(r.hasta))}</strong>: ${nombreLista(r.listaId)}, en ${nombresTv(r.pantallas)}.</span>
+            <li data-llave="regla-${r.id}"><span><strong>${mayuscula(frase(r.dias))}, de ${horaDe(minutosDe(r.desde))} a ${horaDe(minutosDe(r.hasta))}</strong>: ${nombreLista(r.listaId)}, en ${nombresTv(r.pantallas)}.</span>
             <button class="enlace" data-accion="quitar-franja" data-id="${r.id}">Quitar</button></li>`)}
         </ul>`}
       <form class="formulario" data-formulario="franja">
@@ -574,7 +592,7 @@ const vistaPedidos = () => pedidos.length > 0 && html`
       </div>
       <ul class="reglas">
         ${pedidos.map((p) => { const yaEsta = clientes.some((c) => c.correo === p.correo); return html`
-          <li><span><strong>${p.negocio}</strong>, ${p.ciudad}<br><span class="nota">${describirPlan(p)}. ${p.correo}. ${yaEsta ? 'Ya es cliente.' : ''}</span></span>
+          <li data-llave="pedido-${p.correo}"><span><strong>${p.negocio}</strong>, ${p.ciudad}<br><span class="nota">${describirPlan(p)}. ${p.correo}. ${yaEsta ? 'Ya es cliente.' : ''}</span></span>
           <span class="acciones">
             <a class="enlace" href="https://wa.me/${paraWhatsApp(p.telefono)}" target="_blank" rel="noopener">WhatsApp ${p.telefono}</a>
             ${!yaEsta && html`<button class="enlace" data-accion="activar-prueba" data-id="${p.correo}">Dar ${DIAS_PRUEBA} días gratis</button>`}
@@ -593,7 +611,7 @@ function vistaClientes() {
       </div>
       <ul class="reglas">
         ${clientes.map((c) => html`
-          <li><span><strong>${c.plan?.negocio || c.correo}</strong>${c.admin && ', administrador'}
+          <li data-llave="cliente-${c.correo}"><span><strong>${c.plan?.negocio || c.correo}</strong>${c.admin && ', administrador'}
             <br><span class="nota">${c.plan ? `${c.plan.negocio ? `${c.correo}. ` : ''}${describirPlan(c.plan)}. ${c.plan.hasta < Date.now() ? 'Venció' : 'Pagado hasta'} el ${fechaCorta(c.plan.hasta)}.` : 'Sin límite ni vencimiento.'}</span></span>
           ${!c.admin && html`<span class="acciones"><button class="enlace" data-accion="registrar-pago" data-id="${c.correo}">Registrar pago</button>
             <button class="enlace" data-accion="quitar-cliente" data-id="${c.correo}">Quitar acceso</button></span>`}</li>`)}
@@ -618,7 +636,23 @@ function pintarCabecera() {
     <button class="boton" data-accion="salir">Salir</button>`);
 }
 
-const muestraTv = (imagen, clase) => html`<div class="muestra ${clase}"><img src="ejemplos/${imagen}.png" alt=""></div>`;
+// La portada es el cubo del logo: la estrella de arriba manda el cambio y los televisores de las dos caras lo muestran a la vez.
+const IMAGENES = ['promo-molida', 'precios-del-dia', 'fin-de-semana'];
+const muestraTv = (primera, turno) => html`
+  <div class="cubo-tv" style="--turno: ${turno}">${IMAGENES.map((_, i) => html`<img src="ejemplos/${IMAGENES[(primera + i) % 3]}.png" alt="" style="--orden: ${i}">`)}</div>`;
+
+const cubo = () => html`
+  <div class="cubo" aria-hidden="true">
+    <svg viewBox="0 0 206 119"><defs><linearGradient id="del-cubo"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient></defs>
+      <g fill="none" stroke="url(#del-cubo)" stroke-width="1.600" stroke-linejoin="round">
+        <path class="cubo-borde" pathLength="1" d="M103 2 203 59.700 103 117.500 3 59.700z"/><path class="cubo-onda" d="M103 2 203 59.700 103 117.500 3 59.700z"/>
+        <path class="cubo-borde" pathLength="1" d="M103 21 170 59.700 103 98.500 36 59.700z" opacity=".55"/>
+      </g>
+      <g transform="translate(103 59.700) scale(.683 .533) translate(-230.500 -129)"><path class="cubo-estrella" d="${ESTRELLA}"/></g>
+    </svg>
+    <div class="cubo-cara izquierda">${muestraTv(0, 1)}${muestraTv(1, 3)}</div>
+    <div class="cubo-cara derecha">${muestraTv(1, 2)}${muestraTv(0, 4)}</div>
+  </div>`;
 
 const vistaPortada = () => html`
   <section class="portada">
@@ -628,13 +662,10 @@ const vistaPortada = () => html`
       <div class="fila">
         <button class="boton principal" data-accion="entrar">Entrar con Google</button>
         <a class="boton" href="#tutorial">Ver cómo funciona</a>
-        ${!EN_APP && html`<a class="boton" href="#planes">Ver precios</a>`}
       </div>
-      <p class="portada-nota">${!EN_APP && html`¿Todavía no tienes cuenta? <a href="#planes">Pruébala gratis</a>. `}<a href="tv.html">Este aparato es una pantalla del local</a></p>
+      <p class="portada-nota">${!EN_APP && html`¿Todavía no tienes cuenta? <a href="#planes">Pruébala ${DIAS_PRUEBA} días gratis</a>. `}<a href="tv.html">Este aparato es una pantalla del local</a></p>
     </div>
-    <div class="portada-muro" aria-hidden="true">
-      ${muestraTv('promo-molida', 'grande')}${muestraTv('precios-del-dia', '')}${muestraTv('fin-de-semana', '')}
-    </div>
+    ${cubo()}
   </section>
   <ul class="ventajas">
     <li><strong>Un cambio, todas las pantallas</strong>Cambia un televisor, una sede o todos a la vez.</li>
@@ -649,10 +680,11 @@ function pintarEntrada(...partes) {
   if (esPublica(vista)) return dibujar();
   const [titulo, detalle, boton] = entrada;
   pintarCabecera();
-  $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? vistaPortada() : html`
-    <section class="panel entrada"><h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
-      ${boton && html`<div><button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button></div>`}
-    </section>`);
+  $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? vistaPortada()
+    : !detalle && !boton ? html`<section class="cargando">${logo()}<h2>${titulo}</h2></section>`
+      : html`<section class="panel entrada">${logo()}<h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
+        ${boton && html`<button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button>`}
+      </section>`);
 }
 
 const VISTAS = {
@@ -664,6 +696,7 @@ const VISTAS = {
   planes: () => vistaPlanes(html, marca, { eleccion, usuario, plan: acceso.plan, pedido, datos: { ...acceso.plan, ...borrador } }),
 };
 
+let dibujada = null; // La sección que está en pantalla: solo se animan los cambios dentro de la misma.
 function dibujar() {
   if (!estado && !esPublica(vista)) return;
   for (const boton of document.querySelectorAll('.cabecera [data-vista]')) {
@@ -671,8 +704,19 @@ function dibujar() {
     else boton.removeAttribute('aria-current');
   }
   pintarCabecera();
-  $('#vista').innerHTML = pintar(VISTAS[vista]());
-  if (estado) pintarEnVivo();
+  redibujarCon($('#vista'), pintar(VISTAS[vista]()), dibujada === vista && !aparte, () => { if (estado) pintarEnVivo(); });
+  dibujada = vista;
+}
+
+// Cambia de sección con una transición, hacia el lado que corresponde en el menú.
+function irA(nueva) {
+  const orden = Object.keys(VISTAS);
+  const sentido = orden.indexOf(nueva) < orden.indexOf(vista) ? -1 : 1;
+  vista = nueva;
+  transitar(() => {
+    redibujar();
+    scrollTo(0, 0);
+  }, sentido);
 }
 
 const redibujar = () => (estado || esPublica(vista) ? dibujar() : pintarEntrada(...entrada));
@@ -702,14 +746,18 @@ const practica = {
   foto: () => structuredClone({ estado, vista, televisores, listaAbierta }),
   reponer: (foto) => { ({ estado, vista, televisores, listaAbierta } = structuredClone(foto)); dibujar(); },
   empezar() {
+    ocultarAviso(); // El “Deshacer” de la cuenta no puede tocar la práctica, ni al revés.
     aparte ??= { estado, televisores, vista, listaAbierta, diaSimulado };
+    modo.practica = true;
     nube = nubeDePractica;
     diaSimulado = null;
     this.reponer({ estado: ESTADO_VACIO, vista: 'televisores', televisores: {}, listaAbierta: null });
   },
   terminar() {
+    ocultarAviso();
     const lo = aparte;
     aparte = null;
+    modo.practica = false;
     nube = cuenta;
     ({ estado, televisores, vista, listaAbierta, diaSimulado } = lo);
     if (estado) poner(estado);
@@ -729,41 +777,10 @@ function seguirDireccion() {
   }
   recorrido.cerrar();
   const publica = PUBLICAS[location.hash];
-  if (publica) {
-    if (!esPublica(vista)) vistaAnterior = vista;
-    vista = publica;
-  } else if (esPublica(vista)) vista = vistaAnterior;
-  redibujar();
-  scrollTo(0, 0);
+  if (publica && !esPublica(vista)) vistaAnterior = vista;
+  irA(publica ?? (esPublica(vista) ? vistaAnterior : vista));
 }
 addEventListener('hashchange', seguirDireccion);
-
-// Muestra un cuadro y devuelve los datos del formulario, o null si se cancela.
-function preguntar(contenido, boton, { cancelar = 'Cancelar', validar = () => '' } = {}) {
-  const dialogo = $('#dialogo');
-  dialogo.innerHTML = pintar(html`
-    <form method="dialog">${contenido}
-      <p class="error" role="alert"></p>
-      <div class="dialogo-botones">
-        <button class="boton" type="button">${cancelar}</button>
-        <button class="boton principal" value="si">${boton}</button>
-      </div>
-    </form>`);
-  $('[type=button]', dialogo).addEventListener('click', () => dialogo.close('no'));
-  $('form', dialogo).addEventListener('submit', (evento) => {
-    const problema = validar(new FormData(evento.target));
-    if (problema) evento.preventDefault();
-    $('.error', dialogo).textContent = problema;
-  });
-  dialogo.returnValue = 'no';
-  if (aparte) dialogo.show(); // La máscara del tutorial va por encima.
-  else dialogo.showModal();
-  return new Promise((listo) => {
-    dialogo.addEventListener('close', () => {
-      listo(dialogo.returnValue === 'si' ? new FormData($('form', dialogo)) : null);
-    }, { once: true });
-  });
-}
 
 /* ---------- Acciones ---------- */
 
@@ -783,6 +800,19 @@ function mover(id, paso) {
   }));
 }
 
+// Miniaturas de lo que trae una lista, para ver qué se va a mostrar antes de confirmarlo.
+function tiraDe(listaId) {
+  const elementos = elementosDe(estado, listaId);
+  return html`${elementos.slice(0, 4).map((e) => html`<img src="${e.medio.mini}" alt="${e.medio.nombre}">`)}${elementos.length > 4 && html`<span>+${elementos.length - 4}</span>`}
+    <span class="nota">${elementos.length ? `Dura ${duracionLista(elementos)} y se repite.` : 'Esta lista está vacía.'}</span>`;
+}
+
+// Recuerda lo que cada televisor tenía puesto a mano, para poder deshacer.
+function volverAhora() {
+  const antes = new Map(estado.pantallas.map((p) => [p.id, p.ahora]));
+  return (e) => { for (const p of e.pantallas) if (antes.has(p.id)) p.ahora = antes.get(p.id); };
+}
+
 const acciones = {
   async entrar() {
     try {
@@ -790,26 +820,29 @@ const acciones = {
     } catch (error) {
       if (['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(error.code)) return;
       console.error(error);
-      avisar(error.code === 'auth/popup-blocked'
+      avisarError(error.code === 'auth/popup-blocked'
         ? 'El navegador bloqueó la ventana de Google. Permite las ventanas emergentes de esta página e inténtalo otra vez.'
         : 'No se pudo entrar. Revisa tu internet e inténtalo otra vez.');
     }
   },
-  salir: () => salir(),
+  async salir() {
+    if (subiendo && !(await confirmar({
+      titulo: '¿Salir sin terminar?', texto: 'Hay un archivo subiendo. Si sales ahora, se pierde y tendrás que subirlo otra vez.', boton: 'Salir', peligro: true,
+    }))) return;
+    await salir();
+  },
   recargar: () => location.reload(),
   ir: (b) => {
     if (esPublica(vista)) history.replaceState(null, '', location.pathname + location.search);
-    vista = b.dataset.vista;
-    dibujar();
-    scrollTo(0, 0);
+    irA(b.dataset.vista);
   },
   async ejemplo(b) {
     b.disabled = true;
     try {
       await cargarEjemplo(subirArchivos, cambiar, acceso.plan?.televisores);
-      avisar('Listo. Pulsa “Ver aquí” en un televisor.');
+      avisar('Listo. Pulsa “Ver aquí” en un televisor.', { tipo: 'listo' });
     } catch (error) {
-      avisar(explicar(error));
+      avisarError(explicar(error));
     }
     dibujar();
   },
@@ -827,37 +860,56 @@ const acciones = {
   },
   async vincular(b) {
     const id = tvDe(b);
-    const nombre = estado.pantallas.find((p) => p.id === id).nombre;
-    let problema = '';
-    while (true) {
-      const datos = await preguntar(html`
-        <h2>Vincular ${nombre}</h2>
-        <ol class="pasos">
-          <li>En el televisor abre la app TV Solutions, o el navegador en <strong>${DIRECCION_TV}</strong></li>
-          <li>Escribe aquí el código que aparece en la pantalla.</li>
-        </ol>
-        <label class="campo">Código<input name="codigo" class="codigo" required maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC 234"></label>
-        ${problema && html`<p class="error" role="alert">${problema}</p>`}`, 'Vincular');
-      if (!datos) return;
-      const codigo = datos.get('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      try {
-        if (codigo.length === 6 && await nube.vincular(codigo, id)) return avisar(`${nombre} quedó vinculado. Ya está descargando su contenido.`);
-        problema = 'Ese código no sirve o ya venció. Escribe el que se ve ahora en el televisor.';
-      } catch (error) {
-        problema = explicar(error);
-      }
-    }
+    const { nombre } = estado.pantallas.find((p) => p.id === id);
+    const hecho = await preguntar(html`
+      <h2>Vincular ${nombre}</h2>
+      <ol class="pasos">
+        <li>En el televisor abre la app TV Solutions, o el navegador en <strong>${DIRECCION_TV}</strong></li>
+        <li>Escribe aquí el código que aparece en la pantalla.</li>
+      </ol>
+      <label class="campo">Código<input name="codigo" class="codigo" required maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC 234"></label>`, 'Vincular', {
+      async hacer(datos) {
+        const codigo = datos.get('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        try {
+          if (codigo.length === 6 && await nube.vincular(codigo, id)) return '';
+          return 'Ese código no sirve o ya venció. Escribe el que se ve ahora en el televisor.';
+        } catch (error) {
+          return explicar(error);
+        }
+      },
+    });
+    if (!hecho || aparte) return;
+    const { listaBase } = estado.pantallas.find((p) => p.id === id);
+    await celebrar({
+      titulo: `${nombre} quedó vinculado`,
+      texto: listaBase ? 'Ya está descargando su contenido. Sigue funcionando aunque después se vaya el internet.' : 'Elige su lista de siempre para que empiece a mostrar contenido.',
+      detalles: [['Lista de siempre', nombreLista(listaBase)]],
+    });
   },
   async desvincular(b) {
     const id = tvDe(b);
     const { nombre } = estado.pantallas.find((p) => p.id === id);
-    if (!(await preguntar(html`<h2>¿Desvincular ${nombre}?</h2><p>El televisor borrará su contenido y mostrará un código nuevo. Aquí no se borra nada.</p>`, 'Desvincular'))) return;
-    await intentar(() => Promise.all((televisores[id] ?? []).map((t) => nube.desvincular(t.tv))), 'Desvinculado.');
+    if (!(await confirmar({
+      titulo: `¿Desvincular ${nombre}?`,
+      texto: 'Alguien en el local tendrá que mandarte un código nuevo para volver a usarlo.',
+      detalles: [['En el televisor', 'Se borra su contenido y sale un código'], ['Aquí', 'No se borra nada']],
+      boton: 'Desvincular', peligro: true,
+    }))) return;
+    await intentar(() => Promise.all((televisores[id] ?? []).map((t) => nube.desvincular(t.tv))), `${nombre} quedó desvinculado.`);
   },
   async 'quitar-tv'(b) {
     const id = tvDe(b);
     const { nombre } = estado.pantallas.find((p) => p.id === id);
-    if (!(await preguntar(html`<h2>¿Quitar ${nombre}?</h2><p>Sale de esta página, de los días libres y de los horarios. Tus listas y archivos no se borran.</p>`, 'Quitar'))) return;
+    const reglas = [...estado.libres, ...estado.franjas].filter((r) => r.pantallas.includes(id)).length;
+    if (!(await confirmar({
+      titulo: `¿Quitar ${nombre}?`,
+      detalles: [
+        ['En el televisor', televisores[id] ? 'Se borra su contenido y sale un código' : 'No está vinculado'],
+        ['Días libres y horarios', reglas ? `Sale de ${reglas === 1 ? '1 regla' : `${reglas} reglas`}` : 'No está en ninguno'],
+        ['Listas y archivos', 'No se borran'],
+      ],
+      boton: 'Quitar', peligro: true,
+    }))) return;
     const aparatos = televisores[id] ?? [];
     const bien = await cambiar((e) => {
       e.pantallas = e.pantallas.filter((p) => p.id !== id);
@@ -874,13 +926,15 @@ const acciones = {
     const datos = await preguntar(html`
       <h2>${id ? `Cambiar ${estado.pantallas.find((p) => p.id === id).nombre} ahora` : 'Cambiar varios a la vez'}</h2>
       <fieldset ${marca(estado.pantallas.length > 1 ? '' : 'hidden')}><legend>Televisores</legend><div class="fichas">${fichasTv(id)}</div></fieldset>
-      <label class="campo">Lista<select name="listaId">${opcionesLista()}</select></label>
+      <label class="campo">Lista<select name="listaId" data-cambio="previa">${opcionesLista()}</select></label>
+      <div class="tira" id="previa">${tiraDe(estado.listas[0].id)}</div>
       <label class="campo">¿Por cuánto tiempo?
         <select name="horas"><option value="1">1 hora</option><option value="3">3 horas</option><option value="hoy" selected>Lo que queda del día</option></select>
       </label>
-      <p class="nota">Después vuelve solo a lo programado.</p>`, 'Mostrar ahora', { validar: (d) => d.getAll('pantallas').length ? '' : 'Elige al menos un televisor.' });
+      <p class="nota">Después vuelve solo a lo programado.</p>`, 'Mostrar ahora', {
+      validar: (d) => (!d.getAll('pantallas').length ? 'Elige al menos un televisor.' : elementosDe(estado, d.get('listaId')).length ? '' : 'Esa lista está vacía. Agrégale contenido primero.'),
+    });
     if (!datos) return;
-    if (!elementosDe(estado, datos.get('listaId')).length) return avisar('Esa lista está vacía. Agrégale contenido primero.');
     diaSimulado = null; // Este cambio es para hoy de verdad.
     const ahora = new Date();
     const medianoche = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59).getTime();
@@ -888,10 +942,10 @@ const acciones = {
     const ids = datos.getAll('pantallas');
     await cambiar((e) => {
       for (const p of e.pantallas) if (ids.includes(p.id)) p.ahora = { listaId: datos.get('listaId'), hasta };
-    }, `Cambiado en ${nombresTv(ids)}. Se actualiza solo.`);
+    }, `“${nombreLista(datos.get('listaId'))}” va para ${nombresTv(ids)}.`, volverAhora());
   },
-  'todos-programado': () => cambiar((e) => { for (const p of e.pantallas) p.ahora = null; }, 'Todos volvieron a lo programado.'),
-  'quitar-ahora': (b) => cambiar(enTv(tvDe(b), (p) => { p.ahora = null; }), 'El televisor volvió a lo programado.'),
+  'todos-programado': () => cambiar((e) => { for (const p of e.pantallas) p.ahora = null; }, 'Todos volvieron a lo programado.', volverAhora()),
+  'quitar-ahora': (b) => cambiar(enTv(tvDe(b), (p) => { p.ahora = null; }), 'El televisor volvió a lo programado.', volverAhora()),
 
   'abrir-lista': (b) => { listaAbierta = b.dataset.id; dibujar(); },
   async 'nueva-lista'() {
@@ -908,8 +962,12 @@ const acciones = {
       ...(estado.libres.some((r) => r.listaId === id) ? ['los días que no trabajas'] : []),
       ...(estado.franjas.some((r) => r.listaId === id) ? ['los horarios'] : []),
     ];
-    const datos = await preguntar(html`<h2>¿Borrar “${nombreLista(id)}”?</h2><p>${usos.length ? `Se usa en ${unir(usos)}. Esos lugares se quedarán sin esta lista.` : 'No se usa en ningún televisor.'} Tus videos e imágenes no se borran.</p>`, 'Borrar lista');
-    if (!datos) return;
+    if (!(await confirmar({
+      titulo: `¿Borrar “${nombreLista(id)}”?`,
+      texto: usos.length ? 'Esos lugares se quedarán sin esta lista.' : 'No se puede deshacer.',
+      detalles: [['Se usa en', usos.length ? unir(usos) : 'Ningún televisor'], ['Videos e imágenes', 'No se borran']],
+      boton: 'Borrar lista', peligro: true,
+    }))) return;
     await cambiar((e) => {
       e.listas = e.listas.filter((l) => l.id !== id);
       e.libres = e.libres.filter((r) => r.listaId !== id);
@@ -927,28 +985,52 @@ const acciones = {
   'elegir-tv': (b) => elegirTelevisores([b.dataset.id]),
   'subir-elemento': (b) => mover(b.dataset.id, -1),
   'bajar-elemento': (b) => mover(b.dataset.id, 1),
-  'quitar-elemento': (b) => cambiar(enLista((l) => { l.elementos = l.elementos.filter((x) => x.id !== b.dataset.id); })),
+  'quitar-elemento'(b) {
+    const abierta = listaAbierta;
+    const [quitar, reponer] = sacar((e) => e.listas.find((l) => l.id === abierta)?.elementos, b.dataset.id);
+    return cambiar(quitar, 'Salió de la lista.', reponer);
+  },
   async 'borrar-medio'(b) {
     const medio = estado.medios.find((m) => m.id === b.dataset.id);
     const usos = estado.listas.filter((l) => l.elementos.some((x) => x.medioId === medio.id)).map((l) => l.nombre);
-    const datos = await preguntar(html`<h2>¿Borrar “${medio.nombre}”?</h2><p>${usos.length ? `También saldrá de ${unir(usos)}.` : 'No está en ninguna lista.'}</p>`, 'Borrar');
-    if (!datos) return;
+    if (!(await confirmar({
+      titulo: `¿Borrar “${medio.nombre}”?`,
+      texto: 'También se borra de los televisores. No se puede deshacer.',
+      detalles: [['Sale de', usos.length ? unir(usos) : 'No está en ninguna lista'], ['Espacio que libera', pesar(medio.peso)]],
+      boton: 'Borrar', peligro: true,
+    }))) return;
     await intentar(() => nube.borrarArchivos([medio.id], () => cambiar((e) => {
       e.medios = e.medios.filter((m) => m.id !== medio.id);
       for (const l of e.listas) l.elementos = l.elementos.filter((x) => x.medioId !== medio.id);
     }, 'Borrado.')));
   },
-  'quitar-libre': (b) => cambiar((e) => { e.libres = e.libres.filter((r) => r.id !== b.dataset.id); }, 'Quitado.'),
-  'quitar-franja': (b) => cambiar((e) => { e.franjas = e.franjas.filter((r) => r.id !== b.dataset.id); }, 'Quitado.'),
+  'quitar-libre'(b) {
+    const [quitar, reponer] = sacar((e) => e.libres, b.dataset.id);
+    return cambiar(quitar, 'Días libres quitados.', reponer);
+  },
+  'quitar-franja'(b) {
+    const [quitar, reponer] = sacar((e) => e.franjas, b.dataset.id);
+    return cambiar(quitar, 'Horario quitado.', reponer);
+  },
   async 'borrar-todo'() {
-    if (!(await preguntar(html`<h2>¿Borrar todo?</h2><p>Se borran los televisores, listas, horarios y archivos de esta cuenta, y los televisores vinculados dejan de mostrarlos. No se puede deshacer.</p>`, 'Borrar todo'))) return;
     const aparatos = Object.values(televisores).flat();
-    avisar('Borrando…');
+    if (!(await confirmar({
+      titulo: '¿Borrar todo?',
+      texto: 'Las pantallas del local se quedan sin contenido. No se puede deshacer.',
+      detalles: [
+        ['Televisores', `${estado.pantallas.length} (${aparatos.length} vinculados)`],
+        ['Listas', estado.listas.length],
+        ['Horarios y días libres', estado.franjas.length + estado.libres.length],
+        ['Videos e imágenes', `${estado.medios.length} (${pesar(estado.medios.reduce((t, m) => t + m.peso, 0))})`],
+      ],
+      boton: 'Borrar todo', peligro: true, escribir: 'BORRAR',
+    }))) return;
+    avisar('Borrando…', { segundos: 600 });
     await intentar(async () => {
       const bien = await nube.borrarArchivos(estado.medios.map((m) => m.id), () => cambiar((e) => Object.assign(e, structuredClone(ESTADO_VACIO))));
       if (!bien) return;
       await Promise.all(aparatos.map((t) => nube.desvincular(t.tv)));
-      avisar('Se borró todo.');
+      avisar('Se borró todo.', { tipo: 'listo' });
     });
   },
   'ver-planes': () => { location.hash = '#planes'; },
@@ -962,7 +1044,10 @@ const acciones = {
   },
   async 'activar-prueba'(b) {
     const p = pedidos.find((x) => x.correo === b.dataset.id);
-    await intentar(() => activarPlan(p.correo, { ...p, hasta: finDePrueba() }, true), `${p.negocio} ya puede entrar. Tiene ${DIAS_PRUEBA} días gratis.`);
+    const hasta = finDePrueba();
+    const detalles = [['Negocio', p.negocio], ['Entra con', p.correo], ['Televisores', p.televisores], ['Gratis hasta', fechaCorta(hasta)]];
+    if (!(await confirmar({ titulo: `¿Dar ${DIAS_PRUEBA} días gratis?`, detalles, boton: 'Dar acceso' }))) return;
+    if (await intentar(() => activarPlan(p.correo, { ...p, hasta }, true))) await celebrar({ titulo: `${p.negocio} ya puede entrar`, texto: 'Escríbele para que entre con esa cuenta de Google.', detalles: detalles.slice(1) });
   },
   async 'registrar-pago'(b) {
     const correo = b.dataset.id;
@@ -972,20 +1057,25 @@ const acciones = {
       <h2>Registrar pago de ${suyo.negocio || correo}</h2>
       <label class="campo">Televisores<input type="number" name="televisores" min="1" max="${MAXIMO_TV}" required value="${suyo.televisores}"></label>
       <label class="campo">Pagó<select name="periodo">${Object.entries(PERIODOS).map(([clave, nombre]) => html`<option value="${clave}" ${marca(clave === suyo.periodo ? 'selected' : '')}>${nombre}</option>`)}</select></label>
-      <p class="nota">${cliente?.plan?.hasta > Date.now() ? `Se suma a lo que ya tiene, hasta el ${fechaCorta(cliente.plan.hasta)}.` : 'Empieza a contar hoy.'}</p>`, 'Registrar pago');
+      <p class="nota">${cliente?.plan?.hasta > Date.now() ? `Se suma a lo que ya tiene, hasta el ${fechaCorta(cliente.plan.hasta)}.` : 'Empieza a contar hoy.'}</p>`, 'Revisar');
     if (!datos) return;
     const plan = { ...suyo, televisores: Number(datos.get('televisores')), periodo: datos.get('periodo') };
     plan.hasta = nuevoVencimiento(plan.periodo, cliente?.plan?.hasta);
-    await intentar(() => activarPlan(correo, plan, !cliente), `Listo. Queda pagado hasta el ${fechaCorta(plan.hasta)}.`);
+    const detalles = [['Cliente', suyo.negocio || correo], ['Televisores', plan.televisores], ['Recibiste', pesos(totalDe(plan))], ['Queda pagado hasta', fechaCorta(plan.hasta)]];
+    if (!(await confirmar({ titulo: '¿Registrar este pago?', texto: 'Comprueba primero que la plata ya entró.', detalles, boton: 'Registrar pago' }))) return;
+    if (await intentar(() => activarPlan(correo, plan, !cliente))) await celebrar({ titulo: 'Pago registrado', detalles });
   },
   async 'descartar-pedido'(b) {
     const p = pedidos.find((x) => x.correo === b.dataset.id);
-    if (!(await preguntar(html`<h2>¿Descartar el pedido de ${p.negocio}?</h2><p>Se borran su nombre, ciudad y teléfono. Puede volver a pedirlo.</p>`, 'Descartar'))) return;
+    if (!(await confirmar({ titulo: `¿Descartar el pedido de ${p.negocio}?`, texto: 'Se borran su nombre, ciudad y teléfono. Puede volver a pedirlo.', boton: 'Descartar', peligro: true }))) return;
     await intentar(() => borrarPedido(p.correo), 'Pedido descartado.');
   },
   async 'quitar-cliente'(b) {
     const correo = b.dataset.id;
-    if (!(await preguntar(html`<h2>¿Quitarle el acceso a ${correo}?</h2><p>Ya no podrá entrar a cambiar nada. Sus televisores siguen mostrando lo último que dejó.</p>`, 'Quitar acceso'))) return;
+    if (!(await confirmar({
+      titulo: '¿Quitar el acceso?', detalles: [['Cliente', correo], ['Su cuenta', 'Ya no podrá entrar'], ['Sus televisores', 'Siguen mostrando lo último']],
+      boton: 'Quitar acceso', peligro: true,
+    }))) return;
     await intentar(() => quitarCliente(correo), 'Acceso quitado.');
   },
 };
@@ -1006,7 +1096,13 @@ const cambios = {
     c.value = estado.pantallas.find((p) => p.id === id).nombre;
   },
   'tv-sede': (c) => guardarCampo(enTv(tvDe(c), (p) => { p.sede = c.value.trim(); })),
-  'tv-base': (c) => cambiar(enTv(tvDe(c), (p) => { p.listaBase = c.value || null; }), 'Guardado.'),
+  'tv-base'(c) {
+    const id = tvDe(c);
+    const { nombre, listaBase: antes } = estado.pantallas.find((p) => p.id === id);
+    const nueva = c.value || null;
+    return cambiar(enTv(id, (p) => { p.listaBase = nueva; }), nueva ? `La lista de siempre de ${nombre} es “${nombreLista(nueva)}”.` : `${nombre} quedó sin lista de siempre.`, enTv(id, (p) => { p.listaBase = antes; }));
+  },
+  previa: (c) => { $('#previa').innerHTML = pintar(tiraDe(c.value)); },
   subir: (c) => subirYElegir([...c.files]),
   async 'nombre-lista'(c) {
     await guardarCampo(enLista((l) => { l.nombre = c.value.trim() || l.nombre; }));
@@ -1051,9 +1147,21 @@ const formularios = {
   },
 };
 
+// Mientras una acción no termina, volver a pulsar el mismo botón no la repite.
+const enCurso = new WeakSet();
+async function unaVez(nodo, accion) {
+  if (enCurso.has(nodo)) return;
+  enCurso.add(nodo);
+  try {
+    await accion();
+  } finally {
+    enCurso.delete(nodo);
+  }
+}
+
 document.addEventListener('click', (evento) => {
   const boton = evento.target.closest('[data-accion]');
-  if (boton) acciones[boton.dataset.accion](boton);
+  if (boton) unaVez(boton, () => acciones[boton.dataset.accion](boton));
 });
 
 document.addEventListener('change', (evento) => {
@@ -1065,27 +1173,41 @@ document.addEventListener('submit', (evento) => {
   const nombre = evento.target.dataset.formulario;
   if (!nombre) return;
   evento.preventDefault();
-  const datos = new FormData(evento.target);
-  if (nombre === 'cliente') {
-    const correo = datos.get('correo').trim().toLowerCase();
-    if (clientes.some((c) => c.correo === correo)) return avisar('Ese correo ya tiene acceso.');
-    return intentar(() => agregarCliente(correo), `Listo. ${correo} ya puede entrar.`);
-  }
+  unaVez(evento.target, () => enviar(nombre, new FormData(evento.target)));
+});
+
+async function enviar(nombre, datos) {
+  if (nombre === 'cliente') return darAcceso(datos.get('correo').trim().toLowerCase());
   if (nombre === 'pedido') return enviarPedido(datos);
   let resultado = formularios[nombre](datos);
   if (Array.isArray(resultado)) {
     const [grupo, regla] = resultado;
     if (!regla.pantallas.length) resultado = 'Elige al menos un televisor.';
     else if (!elementosDe(estado, regla.listaId).length) resultado = 'Esa lista está vacía. Agrégale contenido primero.';
-    else return cambiar((e) => { e[grupo].push(regla); }, 'Guardado.');
+    else return cambiar((e) => { e[grupo].push(regla); }, grupo === 'libres' ? 'Días libres guardados.' : 'Horario guardado.', (e) => { e[grupo] = e[grupo].filter((r) => r.id !== regla.id); });
   }
-  avisar(resultado);
-});
+  avisarError(resultado);
+}
+
+async function darAcceso(correo) {
+  if (clientes.some((c) => c.correo === correo)) return avisarError('Ese correo ya tiene acceso.');
+  if (!(await confirmar({
+    titulo: '¿Dar acceso a este correo?', texto: 'Revisa que esté bien escrito: quien tenga esa cuenta de Google podrá entrar.',
+    detalles: [['Correo', correo], ['Vencimiento', 'Ninguno'], ['Límite de televisores', 'Ninguno']], boton: 'Dar acceso',
+  }))) return;
+  await intentar(() => agregarCliente(correo), `Listo. ${correo} ya puede entrar.`);
+}
 
 async function enviarPedido(datos) {
   const texto = (campo) => datos.get(campo).trim();
   const nuevo = { ...eleccion, negocio: texto('negocio'), ciudad: texto('ciudad'), telefono: texto('telefono') };
-  if (nuevo.telefono.replace(/\D/g, '').length < 7) return avisar('Revisa el número de WhatsApp: le faltan cifras.');
+  if (!nuevo.negocio || !nuevo.ciudad) return avisarError('Escribe el nombre del negocio y la ciudad.');
+  if (nuevo.telefono.replace(/\D/g, '').length < 7 || !/^[\d +().-]+$/.test(nuevo.telefono)) return avisarError('Revisa el número de WhatsApp: escribe solo el número, completo.'); // Lo mismo exige firestore.rules.
+  if (!(await confirmar({
+    titulo: '¿Enviar este pedido?',
+    detalles: [['Negocio', `${nuevo.negocio}, ${nuevo.ciudad}`], ['Te escribimos al', nuevo.telefono], ['Televisores', nuevo.televisores], ['Valor', `${pesos(totalDe(nuevo))} ${nuevo.periodo === 'ano' ? 'al año' : 'al mes'}`], ['Entras con', usuario.email]],
+    boton: 'Enviar pedido', cancelar: 'Corregir',
+  }))) return;
   if (!(await intentar(() => guardarPedido(usuario.email, nuevo)))) return;
   pedido = nuevo;
   dibujar();
@@ -1108,6 +1230,8 @@ let dejarDeEscuchar = [];
 alCambiarSesion(async (persona) => {
   for (const parar of dejarDeEscuchar) parar();
   dejarDeEscuchar = [];
+  ocultarAviso(); // Un “Deshacer” de la cuenta anterior no puede caer en la siguiente.
+  if (!aparte && $('#dialogo').open) $('#dialogo').close('no');
   recibir({ estado: null, televisores: {} });
   usuario = persona;
   acceso = { admin: false, plan: null };
@@ -1176,4 +1300,7 @@ alCambiarSesion(async (persona) => {
 pintarCabecera();
 if (location.hash === '#tutorial') seguirDireccion();
 setInterval(() => { if (estado) pintarEnVivo(); }, 15000);
-addEventListener('offline', () => avisar('Te quedaste sin internet. Los cambios no se guardarán hasta que vuelva.'));
+const verConexion = () => { $('#sin-internet').hidden = navigator.onLine; };
+addEventListener('offline', verConexion);
+addEventListener('online', () => { verConexion(); avisar('Volvió el internet.', { tipo: 'listo' }); });
+verConexion();

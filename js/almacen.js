@@ -26,7 +26,11 @@ const enCuenta = (...ruta) => doc(db, 'cuentas', uid, ...ruta);
 /* ---------- Acceso ---------- */
 
 export const alCambiarSesion = (funcion) => onAuthStateChanged(auth, funcion);
-export const salir = () => signOut(auth);
+export async function salir() {
+  miniaturas.clear(); // En un computador prestado no quedan imágenes de la cuenta.
+  await borrarLocal('miniaturas', IDBKeyRange.lowerBound('')).catch(() => {});
+  await signOut(auth);
+}
 export function entrar() {
   const google = new GoogleAuthProvider();
   google.setCustomParameters({ prompt: 'select_account' });
