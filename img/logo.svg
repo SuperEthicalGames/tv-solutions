@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="126 66 209 209">
+  <!-- Hexágono de Super Ethical Games, redibujado a partir del logo. Versión rellena, para tamaños pequeños. -->
+  <defs>
+    <linearGradient id="marca" gradientUnits="userSpaceOnUse" x1="146" y1="150" x2="315" y2="190">
+      <stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#marca)">
+    <path d="M224 70 146 118v22l78 47v-24l-55-35 55-35z"/>
+    <path d="m146 158 78 48v64l-78-48v-22l59 37v-21l-59-36z"/>
+    <path d="m237 70 78 48v22l-78 47v-24l55-35-55-35z"/>
+    <path d="m315 158-78 48v64l78-48v-22l-59 37v-21l59-36z"/>
+    <path d="M230.500 104q3.500 21.500 30 25-26.500 3.500-30 25-3.500-21.500-30-25 26.500-3.500 30-25z"/>
+  </g>
+</svg>
