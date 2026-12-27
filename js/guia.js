@@ -52,8 +52,9 @@ const PASOS = (html, direccionTv) => [
   {
     titulo: 'Vincula cada televisor',
     texto: html`
-      <p>Se hace una sola vez por televisor. Allá se abre la app <strong>TV Solutions</strong>, o el navegador en <strong>${direccionTv}</strong>, y aparece un código de 6 letras y números.</p>
-      <p>En <strong>Televisores</strong> pulsa <strong>Vincular televisor</strong> y escribe ese código. No tienes que estar en el local: pide que te manden una foto. El código dura unos 15 minutos y después sale otro.</p>
+      <p>Se hace una sola vez por televisor. Allá se abre la app <strong>TV Solutions</strong>, o el navegador en <strong>${direccionTv}</strong>, y aparece un QR con un código de 6 letras y números.</p>
+      <p>Si estás en el local, <strong>escanea el QR</strong> con la cámara del celular, elige cuál televisor es y listo.</p>
+      <p>Si no estás, pide que lo escaneen allá y te manden el enlace por WhatsApp. También puedes pulsar <strong>Vincular televisor</strong> y escribir el código. Dura unos 15 minutos y después sale otro.</p>
       <p>Por último elige su <strong>Lista de siempre</strong>, la que se ve cuando no hay nada programado.</p>`,
     dibujo: dibujoVincular(html),
     vista: 'televisores',

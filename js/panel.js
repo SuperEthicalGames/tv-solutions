@@ -13,6 +13,7 @@ import {
   vistaPlanes, vistaCalculo, describirPlan, cuantosTv, fechaCorta, pesos, totalDe, nuevoVencimiento, finDePrueba, PERIODOS, MAXIMO_TV, DIAS_PRUEBA, DIAS_GRACIA,
 } from './planes.js';
 import { crearRecorrido, CODIGO_PRACTICA } from './recorrido.js';
+import { hayCast, prepararCast, preguntarAlTelevisor } from './cast.js';
 import {
   $, html, marca, pintar, logo, ESTRELLA, avisar, ocultarAviso, modo, preguntar, confirmar, celebrar, transitar, redibujarCon, trabajando,
 } from './interfaz.js';
@@ -47,6 +48,9 @@ let listaAbierta = null;
 let diaSimulado = null; // "Ver como si fuera": solo cambia lo que se ve aquí, nunca los televisores.
 let nube = cuenta; // Dónde se guarda: en la cuenta o, durante el tutorial, en una de práctica.
 let aparte = null; // Lo de la cuenta mientras dura la práctica.
+const codigoEnDireccion = () => location.hash.match(/^#tv=([A-Z2-9]{6})$/i)?.[1].toUpperCase() ?? null;
+let porVincular = codigoEnDireccion(); // Código que llegó por el QR de un televisor, o por un enlace que mandaron del local.
+let sabeVinculados = false; // Ya llegó de la nube cuáles televisores están vinculados.
 
 const nuevoId = () => crypto.randomUUID();
 
@@ -182,6 +186,7 @@ function vistaTelevisores() {
     </div>
     <div class="fila">
       <button class="boton" data-accion="nueva-tv">Agregar televisor</button>
+      ${hayCast() && !aparte && html`<button class="boton" data-accion="abrir-en-tv">Abrir en un televisor de este wifi</button>`}
       <button class="enlace" data-accion="borrar-todo">Borrar todo y empezar de cero</button>
     </div>`;
 }
@@ -673,6 +678,26 @@ const vistaPortada = () => html`
     <li><strong>Sigue sin internet</strong>Cada televisor guarda su contenido y lo repite.</li>
   </ul>`;
 
+const partirCodigo = (codigo) => `${codigo.slice(0, 3)} ${codigo.slice(3)}`.trimEnd();
+// Lo que sirve de un código escrito o pegado; también entiende el enlace del QR. Las letras son las de pantalla.js: sin I, O, 0 ni 1.
+const limpiarCodigo = (texto) => (texto.match(/#tv=(\w{6})/i)?.[1] ?? texto).toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, '').slice(0, 6);
+
+// Quien escanea el QR en el local no siempre es quien maneja las pantallas: le puede mandar el enlace.
+const mandarCodigo = () => {
+  const enlace = new URL(`./#tv=${porVincular}`, location).href;
+  const texto = `Para vincular el televisor ${partirCodigo(porVincular)} abre este enlace antes de 15 minutos: ${enlace}`;
+  return html`<p class="nota">¿Las pantallas las maneja otra persona? Mándale el enlace y lo termina desde donde esté. Sirve por unos 15 minutos.</p>
+    <a class="boton" href="https://wa.me/?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>`;
+};
+
+const vistaInvitacion = () => html`
+  <section class="panel entrada">${logo()}
+    <h2>Vincular el televisor ${partirCodigo(porVincular)}</h2>
+    <p>Entra con la cuenta de Google con la que manejas tus pantallas.</p>
+    <button class="boton principal" data-accion="entrar">Entrar con Google</button>
+    ${mandarCodigo()}
+  </section>`;
+
 // Lo que se ve antes de tener acceso: entrar, esperar o pedir permiso.
 function pintarEntrada(...partes) {
   entrada = partes;
@@ -680,10 +705,11 @@ function pintarEntrada(...partes) {
   if (esPublica(vista)) return dibujar();
   const [titulo, detalle, boton] = entrada;
   pintarCabecera();
-  $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? vistaPortada()
+  $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? (porVincular ? vistaInvitacion() : vistaPortada())
     : !detalle && !boton ? html`<section class="cargando">${logo()}<h2>${titulo}</h2></section>`
       : html`<section class="panel entrada">${logo()}<h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
         ${boton && html`<button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button>`}
+        ${porVincular && mandarCodigo()}
       </section>`);
 }
 
@@ -776,11 +802,73 @@ function seguirDireccion() {
     return avisar('Espera a que termine de subir tu archivo y vuelve a abrir el tutorial.');
   }
   recorrido.cerrar();
+  porVincular = codigoEnDireccion() ?? porVincular;
   const publica = PUBLICAS[location.hash];
   if (publica && !esPublica(vista)) vistaAnterior = vista;
   irA(publica ?? (esPublica(vista) ? vistaAnterior : vista));
+  atenderEnlace();
 }
 addEventListener('hashchange', seguirDireccion);
+
+/* ---------- Vincular ---------- */
+
+const tvNuevo = (e, id) => ({ id, nombre: `Televisor ${e.pantallas.length + 1}`, sede: '', listaBase: e.listas[0]?.id ?? null, ahora: null });
+const cabeOtro = () => aparte || !acceso.plan || estado.pantallas.length < acceso.plan.televisores;
+
+// Sigue con el código que venía en la dirección, cuando ya se sabe qué televisores hay libres.
+function atenderEnlace() {
+  if (!porVincular || !estado || !sabeVinculados || aparte || $('#dialogo').open) return;
+  const codigo = porVincular;
+  porVincular = null;
+  if (codigoEnDireccion()) history.replaceState(null, '', location.pathname + location.search);
+  elegirParaVincular(codigo);
+}
+
+// Ya se tiene el código: falta saber cuál de los televisores de la cuenta es.
+async function elegirParaVincular(codigo) {
+  const opciones = estado.pantallas.filter((p) => !televisores[p.id]).map((p) => [p.id, `${p.nombre}${p.sede && `, ${p.sede}`}`]);
+  if (cabeOtro()) opciones.push(['nuevo', opciones.length ? 'Es uno nuevo' : 'Un televisor nuevo']);
+  if (!opciones.length) return avisarError(`Ya usas ${cuantosTv(acceso.plan.televisores)}, los de tu plan. Para vincular este, desvincula otro primero.`);
+  let id;
+  const hecho = await preguntar(html`
+    <h2>¿Cuál televisor es este?</h2>
+    <p>En su pantalla debe salir <strong>${partirCodigo(codigo)}</strong>. Si ves otro código, no lo vincules.</p>
+    <fieldset><legend>Televisor</legend>
+      <div class="fichas">${opciones.map(([valor, nombre]) => html`
+        <label class="ficha"><input type="radio" name="pantalla" value="${valor}" ${marca(opciones.length === 1 ? 'checked' : '')}>${nombre}</label>`)}
+      </div>
+    </fieldset>`, 'Vincular', {
+    cancelar: 'Ahora no',
+    validar: (d) => (d.get('pantalla') ? '' : 'Elige cuál es.'),
+    async hacer(d) {
+      const esNuevo = d.get('pantalla') === 'nuevo';
+      id = esNuevo ? nuevoId() : d.get('pantalla');
+      let fallo;
+      try {
+        if (esNuevo) await aplicar((e) => { e.pantallas.push(tvNuevo(e, id)); });
+        fallo = await nube.vincular(codigo, id) ? '' : 'Este código ya se usó o venció. Escanea el que sale ahora en el televisor.';
+      } catch (error) {
+        fallo = explicar(error);
+      }
+      if (fallo && esNuevo) await aplicar((e) => { e.pantallas = e.pantallas.filter((p) => p.id !== id); }).catch(() => {});
+      return fallo;
+    },
+  });
+  if (!hecho) return;
+  dibujar();
+  await contarVinculo(id);
+}
+
+function contarVinculo(id) {
+  const { nombre, listaBase } = estado.pantallas.find((p) => p.id === id);
+  return celebrar({
+    titulo: `${nombre} quedó vinculado`,
+    texto: listaBase ? 'Ya está descargando su contenido. Sigue funcionando aunque después se vaya el internet.' : 'Elige su lista de siempre para que empiece a mostrar contenido.',
+    detalles: [['Lista de siempre', nombreLista(listaBase)]],
+  });
+}
+
+const NO_CONTESTO = 'Ese televisor no contestó. Revisa que esté encendido y abre allá TV Solutions.';
 
 /* ---------- Acciones ---------- */
 
@@ -847,12 +935,10 @@ const acciones = {
     dibujar();
   },
   'nueva-tv'() {
-    if (!aparte && acceso.plan && estado.pantallas.length >= acceso.plan.televisores) {
+    if (!cabeOtro()) {
       return avisar(`Tu plan es para ${cuantosTv(acceso.plan.televisores)}.${EN_APP ? '' : ' Para agregar más, cámbialo en “Mi plan”.'}`);
     }
-    return cambiar((e) => {
-      e.pantallas.push({ id: nuevoId(), nombre: `Televisor ${e.pantallas.length + 1}`, sede: '', listaBase: e.listas[0]?.id ?? null, ahora: null });
-    });
+    return cambiar((e) => { e.pantallas.push(tvNuevo(e, nuevoId())); });
   },
   'abrir-tv': (b) => {
     const id = tvDe(b);
@@ -865,11 +951,12 @@ const acciones = {
       <h2>Vincular ${nombre}</h2>
       <ol class="pasos">
         <li>En el televisor abre la app TV Solutions, o el navegador en <strong>${DIRECCION_TV}</strong></li>
-        <li>Escribe aquí el código que aparece en la pantalla.</li>
+        <li>Escribe aquí el código que aparece en la pantalla, o escanea su QR con la cámara del celular.</li>
       </ol>
-      <label class="campo">Código<input name="codigo" class="codigo" required maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC 234"></label>`, 'Vincular', {
+      ${hayCast() && !aparte && html`<button class="boton" type="button" data-accion="buscar-tv">Buscar en este wifi</button>`}
+      <label class="campo">Código<input name="codigo" class="codigo" required autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="ABC 234"></label>`, 'Vincular', {
       async hacer(datos) {
-        const codigo = datos.get('codigo').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const codigo = limpiarCodigo(datos.get('codigo'));
         try {
           if (codigo.length === 6 && await nube.vincular(codigo, id)) return '';
           return 'Ese código no sirve o ya venció. Escribe el que se ve ahora en el televisor.';
@@ -878,13 +965,25 @@ const acciones = {
         }
       },
     });
-    if (!hecho || aparte) return;
-    const { listaBase } = estado.pantallas.find((p) => p.id === id);
-    await celebrar({
-      titulo: `${nombre} quedó vinculado`,
-      texto: listaBase ? 'Ya está descargando su contenido. Sigue funcionando aunque después se vaya el internet.' : 'Elige su lista de siempre para que empiece a mostrar contenido.',
-      detalles: [['Lista de siempre', nombreLista(listaBase)]],
-    });
+    if (hecho && !aparte) await contarVinculo(id);
+  },
+  // Con Google Cast el televisor manda su código: se escribe en el cuadro abierto, como lo haría la persona.
+  async 'buscar-tv'(b) {
+    const { form } = b;
+    const contar = (texto) => { $('.error', form).textContent = texto; };
+    contar('');
+    b.setAttribute('aria-busy', 'true');
+    const vinculo = await preguntarAlTelevisor().catch((error) => { console.error(error); contar(NO_CONTESTO); });
+    b.removeAttribute('aria-busy');
+    if (!vinculo || !form.isConnected || !$('#dialogo').open) return;
+    if (vinculo === 'si') return contar('Ese televisor ya está vinculado. Para usarlo aquí, desvincúlalo primero.');
+    form.elements.codigo.value = partirCodigo(vinculo);
+    form.requestSubmit();
+  },
+  async 'abrir-en-tv'() {
+    const vinculo = await trabajando(preguntarAlTelevisor()).catch((error) => { console.error(error); avisarError(NO_CONTESTO); });
+    if (vinculo === 'si') avisar('Listo. TV Solutions quedó abierta en ese televisor.', { tipo: 'listo' });
+    else if (vinculo) await elegirParaVincular(vinculo);
   },
   async desvincular(b) {
     const id = tvDe(b);
@@ -1169,6 +1268,18 @@ document.addEventListener('change', (evento) => {
   if (control) cambios[control.dataset.cambio](control);
 });
 
+// El código se acomoda solo mientras se escribe o se pega: mayúsculas, el espacio de la mitad y nada que no pueda llevar.
+document.addEventListener('input', ({ target: campo }) => {
+  if (!campo.matches('input.codigo')) return;
+  const escrito = campo.value;
+  const codigo = partirCodigo(limpiarCodigo(escrito));
+  $('.error', campo.form).textContent = /[IO01]/i.test(escrito) && !/#tv=/i.test(escrito) ? 'Los códigos no llevan I, O, 0 ni 1. Mira otra vez la pantalla.' : '';
+  if (codigo === escrito) return; // Sin tocarlo de más: algunos teclados de celular repiten letras.
+  const antes = limpiarCodigo(escrito.slice(0, campo.selectionStart)).length;
+  campo.value = codigo;
+  campo.setSelectionRange(antes + (antes > 3), antes + (antes > 3)); // Para corregir una letra del medio sin que el cursor salte.
+});
+
 document.addEventListener('submit', (evento) => {
   const nombre = evento.target.dataset.formulario;
   if (!nombre) return;
@@ -1233,6 +1344,7 @@ alCambiarSesion(async (persona) => {
   ocultarAviso(); // Un “Deshacer” de la cuenta anterior no puede caer en la siguiente.
   if (!aparte && $('#dialogo').open) $('#dialogo').close('no');
   recibir({ estado: null, televisores: {} });
+  sabeVinculados = false;
   usuario = persona;
   acceso = { admin: false, plan: null };
   pedido = null;
@@ -1264,6 +1376,7 @@ alCambiarSesion(async (persona) => {
     return pintarEntrada('No se pudo abrir', 'Revisa tu internet e inténtalo otra vez.', ['recargar', 'Volver a intentar']);
   }
 
+  prepararCast(() => { if (estado) dibujar(); });
   const sinPermiso = () => {
     recibir({ estado: null });
     pintarEntrada('Se perdió la conexión con tu cuenta', 'Vuelve a cargar la página.', ['recargar', 'Volver a cargar']);
@@ -1279,14 +1392,17 @@ alCambiarSesion(async (persona) => {
       if (!primera) return;
       primera = false;
       limpiarRestos(nuevo).catch((error) => console.warn('No se pudo limpiar', error));
-      if (!nuevo.pantallas.length && !nuevo.medios.length && !esPublica(vista) && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
+      if (!nuevo.pantallas.length && !nuevo.medios.length && !esPublica(vista) && !porVincular && !recorrido.visto()) recorrido.abrir(); // Quien empieza de cero lo ve una vez.
+      atenderEnlace();
     }, sinPermiso),
     alCambiarTelevisores((nuevos) => {
       const antes = Object.keys(televisores).sort().join();
       recibir({ televisores: nuevos });
+      sabeVinculados = true;
       if (!estado || aparte) return;
       if (vista === 'televisores' && antes !== Object.keys(nuevos).sort().join()) dibujar();
       else pintarEnVivo();
+      atenderEnlace();
     }),
   );
   if (acceso.admin) {

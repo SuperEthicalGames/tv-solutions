@@ -33,10 +33,12 @@ let db;
 let uid;
 let cuenta;
 
-function mensaje(titulo, detalle, codigo = '') {
+function mensaje(titulo, detalle, codigo = '', qr = '') {
   $('titulo').textContent = titulo;
   $('detalle').textContent = detalle;
   $('codigo').textContent = codigo;
+  $('qr')?.toggleAttribute('hidden', !qr); // Con internet lento, sw.js puede dar un tv.html anterior al QR.
+  $('qr')?.firstElementChild.setAttribute('d', qr);
   $('mensaje').hidden = false;
 }
 
@@ -594,6 +596,7 @@ function escucharCuenta() {
 
 function seguirCuenta(id) {
   cuenta = id;
+  anotarVinculo('si');
   const ficha = nube.doc(db, 'cuentas', cuenta, 'televisores', uid);
   nube.onSnapshot(ficha, async (copia) => {
     if (copia.metadata.fromCache || copia.metadata.hasPendingWrites) return;
@@ -615,11 +618,19 @@ function seguirCuenta(id) {
   setInterval(() => avisarSenal(true), CADA_SENAL);
 }
 
+// Lo leen receptor.js y la app de Google TV cuando la página de control pregunta por Google Cast.
+const anotarVinculo = (vinculo) => { document.documentElement.dataset.vinculo = vinculo; };
+
+// La dirección que abre la página de control con el código ya escrito. Sin el dibujo queda el código, así que un fallo aquí no importa.
+const dibujarQR = (codigo) => import('./qr.js').then(({ codigoQR }) => codigoQR(new URL(`./#tv=${codigo}`, location).href)).catch(() => '');
+
 async function pedirCodigo() {
   const codigo = [...crypto.getRandomValues(new Uint8Array(6))].map((n) => LETRAS[n % LETRAS.length]).join('');
   const aviso = nube.doc(db, 'codigos', codigo);
   await nube.setDoc(aviso, { tv: uid, creado: nube.serverTimestamp() });
-  mensaje('Vincula este televisor', 'En la página de control pulsa “Vincular televisor” y escribe este código.', `${codigo.slice(0, 3)} ${codigo.slice(3)}`);
+  const qr = await dibujarQR(codigo);
+  mensaje('Vincula este televisor', qr ? 'Escanea el QR con la cámara del celular, o escribe el código en la página de control.' : 'En la página de control pulsa “Vincular televisor” y escribe este código.', `${codigo.slice(0, 3)} ${codigo.slice(3)}`, qr);
+  anotarVinculo(codigo);
   let renovar;
   const dejarDeEscuchar = nube.onSnapshot(aviso, (copia) => {
     if (!copia.get('cuenta')) return;
@@ -646,6 +657,7 @@ function volverAIntentar(error) {
 }
 
 async function empezar() {
+  if (parametros.has('cast')) import('./receptor.js').catch((error) => console.warn('Sin Google Cast', error));
   if (PREVIA) {
     await conectar();
     if (!uid) return mensaje('Entra primero en la página de control', 'La vista previa usa tu misma cuenta. Después vuelve a abrirla.');

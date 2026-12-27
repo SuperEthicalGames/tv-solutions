@@ -69,7 +69,7 @@ const PASOS = (direccionTv, { pulsar, escribir, elegir, subir, cambiar }) => {
     }),
     {
       ...iluminado, parte: 2, titulo: 'Escribe el código', codigo: true, listo: ({ televisores }) => Object.keys(televisores).length > 0,
-      texto: 'Este sería tu televisor. Si no estás en el local, pide que te manden una foto del código. Se hace una sola vez.',
+      texto: 'Este sería tu televisor. En el de verdad sale también un QR: lo escaneas con el celular y no hay que escribir nada. Se hace una sola vez.',
       hacer: async () => { await escribir('#dialogo input', 'ABC 234'); await pulsar('#dialogo .principal'); },
     },
     {
