@@ -166,6 +166,8 @@ main:has(.portada) { max-width: none; padding: 0; gap: 0; }
 .tv-nombre input:first-child { font-size: 1.15rem; font-weight: 750; }
 .tv-nombre input + input { color: var(--suave); font-size: .92rem; }
 .tv-ahora { min-height: 2.9em; font-size: .95rem; }
+.tv-sonido { justify-self: start; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: .92rem; font-weight: 600; cursor: pointer; }
+.tv-sonido input { width: 20px; height: 20px; accent-color: var(--cian); cursor: inherit; }
 .tv-botones { display: flex; flex-wrap: wrap; gap: 8px; }
 .tv-botones .boton { flex: 1 1 auto; padding-inline: 14px; }
 .tv-enlaces { display: flex; justify-content: space-between; gap: 8px; }
