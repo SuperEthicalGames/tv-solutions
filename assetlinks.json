@@ -5,7 +5,10 @@
       "namespace": "android_app",
       "package_name": "com.superethical.tvsolutions.control",
       "sha256_cert_fingerprints": [
-        "F4:18:84:70:91:53:02:6E:EB:E3:74:F3:AB:B0:F3:0C:94:DB:44:88:25:12:20:64:62:42:EE:78:5B:AC:4D:FC"
+        "F4:18:84:70:91:53:02:6E:EB:E3:74:F3:AB:B0:F3:0C:94:DB:44:88:25:12:20:64:62:42:EE:78:5B:AC:4D:FC",
+        "15:3D:AE:5D:4F:3C:26:DD:1B:2C:F2:5D:23:60:C3:BC:DE:D3:AE:3F:8A:E1:58:7D:2A:91:24:03:D6:35:65:47",
+        "A3:7D:E0:20:82:45:02:8C:5A:E3:9F:BD:81:83:5D:FE:2D:4C:33:11:79:44:81:56:3E:28:D1:B4:F5:C5:17:F1",
+        "BB:57:BD:FA:53:7A:2F:E7:7A:A4:B4:F1:FF:89:1E:DB:16:F1:EC:11:9A:03:9E:A3:EE:92:4B:79:9E:BC:B3:2A"
       ]
     }
   }
