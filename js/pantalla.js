@@ -8,6 +8,8 @@ const MINUTO = 60000;
 const ESPERA_VIDEO = 15000;
 const SIN_AVANZAR = 8000; // Un video quieto más de esto se da por trabado.
 const DESCANSO = 30 * MINUTO; // Lo que tarda en volver a intentar un archivo que no abrió.
+const FOTO_PESADA = 2e6; // Las fotos más livianas que esto no se miden: abren en cualquier televisor.
+const FOTO_GIGANTE = 16e6; // Puntos. Abierta, una foto así ocupa 64 MB.
 const LIVIANO = 1e6; // Hasta este peso, un video escrito como texto se repite bien en un LG. Uno de 7 MB se quedó en el último cuadro.
 const ADELANTO = 20; // Segundos de video que se entregan por adelantado.
 const MEDIABUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs'; // La misma versión que convertir.js y sw.js.
@@ -43,6 +45,37 @@ function mensaje(titulo, detalle, codigo = '', qr = '') {
 }
 
 /* ---------- Reproducción ---------- */
+
+// El sonido se enciende por televisor en la página de control. Sin eso, todo va callado.
+const conSonido = () => Boolean(estado.pantallas.find((p) => p.id === pantallaId)?.sonido);
+let sonidoBloqueado = false; // Este navegador no deja sonar hasta que alguien pulse OK o toque la pantalla.
+
+async function reproducirVideo(nodo) {
+  nodo.muted = !conSonido() || sonidoBloqueado;
+  try {
+    await nodo.play();
+  } catch (error) {
+    if (nodo.muted || error.name !== 'NotAllowedError') throw error;
+    sonidoBloqueado = true;
+    nodo.muted = true;
+    avisarSenal();
+    await nodo.play();
+  }
+}
+
+// Con el primer OK, toque o clic el navegador ya deja sonar.
+function desbloquearSonido() {
+  if (!sonidoBloqueado) return;
+  sonidoBloqueado = false;
+  ajustarSonido();
+  avisarSenal();
+}
+
+// Aplica al video que se está viendo lo que se cambió en la página de control. Si se cargó sin su sonido, suena desde la próxima vuelta.
+function ajustarSonido() {
+  const video = document.querySelector('video.capa.visible');
+  if (video && !video.ended) reproducirVideo(video).catch(() => {}); // Un navegador que no deja sonar lo pausa: hay que volver a arrancarlo.
+}
 
 // El estado contando solo los archivos que ya están en este equipo: así nunca se queda en negro esperando una descarga.
 const estadoListo = () => ({ ...estado, medios: estado.medios.filter((m) => guardados.has(m.id)) });
@@ -96,7 +129,12 @@ async function porPartes(nodo, archivo) {
   const { Input, Output, Conversion, BlobSource, StreamTarget, Mp4OutputFormat, ALL_FORMATS } = await import(MEDIABUNNY);
   const entrada = new Input({ source: new BlobSource(archivo), formats: ALL_FORMATS });
   const pista = await entrada.getPrimaryVideoTrack();
-  const tipo = `video/mp4; codecs="${await pista.getCodecParameterString()}"`;
+  const imagen = await pista.getCodecParameterString();
+  // El sonido solo se entrega si hace falta y el equipo lo recibe: si no, el video sale igual, callado.
+  const audio = nodo.suena && await (await entrada.getPrimaryAudioTrack())?.getCodecParameterString();
+  const completo = audio && `video/mp4; codecs="${imagen}, ${audio}"`;
+  const suena = Boolean(completo) && MediaSource.isTypeSupported(completo);
+  const tipo = suena ? completo : `video/mp4; codecs="${imagen}"`;
   if (!MediaSource.isTypeSupported(tipo)) throw new Error(`no recibe ${tipo}`);
 
   const fuente = new MediaSource();
@@ -131,7 +169,7 @@ async function porPartes(nodo, archivo) {
       input: entrada,
       output: new Output({ format: new Mp4OutputFormat({ fastStart: 'fragmented' }), target: new StreamTarget(new WritableStream({ write: entregar })) }),
       tracks: 'primary',
-      audio: { discard: true }, // Los televisores van sin sonido.
+      audio: { discard: !suena },
     });
     await conversion.execute();
     fuente.endOfStream();
@@ -145,7 +183,8 @@ async function porPartes(nodo, archivo) {
 }
 
 async function cargarVideo(nodo, archivo, url) {
-  nodo.muted = true; // Los navegadores solo dejan arrancar solos los videos sin sonido.
+  nodo.muted = true; // Callado mientras carga; reproducirVideo() decide si suena.
+  nodo.suena = nodo !== vigia && conSonido(); // Con qué ajuste se cargó.
   nodo.playsInline = true;
   nodo.preload = 'auto';
   if (directo) {
@@ -203,15 +242,34 @@ function vigilar(activo) {
   cargarVideo(vigia, negro.archivo, negro.url).then(() => vigia.play()).catch((error) => console.warn('No arrancó el video que mantiene encendida la pantalla', error));
 }
 
+// Una foto de 200 megapíxeles no cabe en la memoria de un televisor, y al intentarlo se queda quieto. Se achica una sola vez y se guarda así.
+async function aligerarFoto(medioId, archivo) {
+  const { medirFoto, achicarFoto } = await import('./fotos.js');
+  const medidas = await medirFoto(archivo);
+  if (medidas.ancho * medidas.alto <= FOTO_GIGANTE) return archivo;
+  const liviana = await achicarFoto(archivo, medidas);
+  await guardarLocal('archivos', medioId, liviana).catch((error) => console.warn('No se pudo guardar la foto achicada', error));
+  return liviana;
+}
+
 // Deja un elemento cargado y oculto, listo para salir sin cortes. Devuelve null si no se puede reproducir.
 async function preparar(elemento) {
-  const archivo = await leerLocal('archivos', elemento.medioId);
+  let archivo = await leerLocal('archivos', elemento.medioId);
   if (!archivo) {
     guardados.delete(elemento.medioId); // El equipo lo borró por falta de espacio: se vuelve a bajar.
     sincronizar();
     return null;
   }
   const esVideo = elemento.medio.tipo === 'video';
+  if (!esVideo && archivo.size > FOTO_PESADA) {
+    try {
+      archivo = await aligerarFoto(elemento.medioId, archivo);
+    } catch (error) {
+      console.warn(`No se pudo achicar "${elemento.medio.nombre}"`, error);
+      ultimoFallo = error?.message || error?.name;
+      return null;
+    }
+  }
   const nodo = document.createElement(esVideo ? 'video' : 'img');
   const url = URL.createObjectURL(archivo);
   nodo.className = 'capa';
@@ -293,7 +351,7 @@ function esperarFinal(nodo, elemento) {
         if (avanzo) completo();
         else fin();
       }, 1000);
-      nodo.play().catch((error) => setTimeout(() => trabado(error.message), 1000)); // La pausa evita pasar de video en video sin parar.
+      reproducirVideo(nodo).catch((error) => setTimeout(() => trabado(error.message), 1000)); // La pausa evita pasar de video en video sin parar.
     } else {
       reloj = setTimeout(fin, (elemento.segundos || SEGUNDOS_IMAGEN) * 1000);
     }
@@ -370,14 +428,14 @@ async function reproducir() {
     siguiente = null;
 
     if (!nodo && trasVideo) {
-      if (unSoloVideo && seRepite && visible.medioId === elemento.medioId && !visible.error && !visible.recortado) {
+      if (unSoloVideo && seRepite && visible.medioId === elemento.medioId && !visible.error && !visible.recortado && visible.suena === conSonido()) {
         visible.currentTime = 0; // Es el mismo video: vuelve a empezar sin abrirlo otra vez.
         nodo = visible;
       } else {
         visible = congelar(visible);
         const abriendo = preparar(elemento);
         // Si se demora, sale una imagen de la lista: en los LG la foto del último cuadro queda negra.
-        const imagen = todos.find((e) => e.medio.tipo === 'imagen');
+        const imagen = elementos.find((e) => e.medio.tipo === 'imagen'); // Solo de las que abren: insistir con una mala deja quieto al televisor.
         if (imagen && await Promise.race([abriendo.then(() => false), pausa(1500).then(() => true)])) {
           const relleno = await preparar(imagen);
           if (relleno) {
@@ -401,6 +459,7 @@ async function reproducir() {
     malos.delete(elemento.medioId);
     anotarLista(listaId);
     const anterior = visible === nodo ? null : visible;
+    if (anterior?.tagName === 'VIDEO') anterior.muted = true; // Si se cortó a la mitad, que no suene encima del nuevo.
     visible = nodo;
     limite = Date.now() + (esVideo ? (nodo.duration || 60) * 2 : elemento.segundos || SEGUNDOS_IMAGEN) * 1000 + 5 * MINUTO;
     const final = esperarFinal(nodo, elemento);
@@ -560,7 +619,7 @@ async function detalleTecnico() {
     `videos completos ${completos}, trabados ${trabados}, cuadros perdidos ${perdidos} de ${cuadros}, mayor demora ${demora} ms`,
     vigia.isConnected ? `video negro en el segundo ${Math.round(vigia.currentTime)}${vigia.paused ? ' (detenido)' : ''}` : '',
     noAbren().length && `no abren: ${noAbren().slice(0, 5).join(',')}`, sinBajar && `sin bajar ${sinBajar.slice(0, 90)}`,
-    quota && `espacio ${enMB(usage)} de ${enMB(quota)} MB`, formaUsada && `videos ${formaUsada}`, oculta && `página oculta ${oculta} veces`, ultimoFallo && `último fallo: ${ultimoFallo}`,
+    quota && `espacio ${enMB(usage)} de ${enMB(quota)} MB`, formaUsada && `videos ${formaUsada}`, conSonido() && (sonidoBloqueado ? 'sonido bloqueado' : 'con sonido'), oculta && `página oculta ${oculta} veces`, ultimoFallo && `último fallo: ${ultimoFallo}`,
   ].filter(Boolean).join('; ').slice(0, 500);
 }
 
@@ -568,7 +627,7 @@ let ultimaSenal = '';
 let enviando = false;
 /** Le cuenta a la página de control que está encendido, qué lista muestra y cuánto le falta descargar. */
 async function avisarSenal(forzar = false) {
-  const senal = JSON.stringify([mostrando, faltan, noAbren(), sinBajar]);
+  const senal = JSON.stringify([mostrando, faltan, noAbren(), sinBajar, conSonido() && sonidoBloqueado]);
   if (PREVIA || !cuenta || enviando || (!forzar && senal === ultimaSenal)) return;
   enviando = true; // Sin internet el envío queda en espera: así no se acumulan.
   await nube.updateDoc(nube.doc(db, 'cuentas', cuenta, 'televisores', uid), { visto: nube.serverTimestamp(), listaId: mostrando, faltan, detalle: await detalleTecnico() })
@@ -582,6 +641,7 @@ function recibir(datos) {
   if (!PREVIA) recordar();
   sincronizar();
   actualizar();
+  ajustarSonido();
   reproducir();
 }
 
@@ -680,8 +740,8 @@ addEventListener('online', () => sincronizar());
 const pantallaCompleta = () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
 };
-addEventListener('click', pantallaCompleta);
-addEventListener('keydown', (evento) => { if (evento.key === 'Enter') pantallaCompleta(); }); // Botón OK del control remoto.
+addEventListener('click', () => { pantallaCompleta(); desbloquearSonido(); });
+addEventListener('keydown', (evento) => { if (evento.key === 'Enter') { pantallaCompleta(); desbloquearSonido(); } }); // Botón OK del control remoto.
 
 const despierta = () => navigator.wakeLock?.request('screen').catch(() => {});
 despierta();

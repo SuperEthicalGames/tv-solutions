@@ -79,7 +79,7 @@ const DUDAS = [
   ['¿Cómo sé si un televisor está funcionando?', 'En Televisores, cada uno dice “Encendido”, “Descargando” o “Sin señal”. Cuando uno se apaga, el aviso puede tardar unos 10 minutos.'],
   ['¿Puedo ver cómo queda sin ir al local?', 'Sí. En Televisores pulsa “Ver aquí”. Arriba, con “Ver como si fuera”, revisas lo que saldrá otro día sin cambiar nada en los televisores.'],
   ['¿Qué videos sirven y cuántos caben?', 'MP4 y MOV de hasta 1 minuto; los horizontales llenan mejor la pantalla. Si uno pesa mucho, la página lo achica y puede tardar un poco más de lo que dura. Caben unos 15 videos de 50 segundos: borra los viejos para hacer espacio.'],
-  ['¿Los videos suenan?', 'No, en los televisores se ven sin sonido.'],
+  ['¿Los videos suenan?', 'Solo en los televisores que elijas. En Televisores marca “Con sonido” en el que deba sonar; los demás siguen callados. El volumen se cambia con el control del televisor. Si un video viene grabado sin sonido o muy bajo, la página te avisa al subirlo.'],
 ];
 
 /** `dentro`: la persona ya entró, así que puede ir directo a cada sección. */

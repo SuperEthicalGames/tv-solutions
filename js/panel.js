@@ -7,7 +7,7 @@ import {
 import * as cuenta from './almacen.js';
 import { DIAS, claveFecha, momentoActual, elementosDe, listaVigente, tramosDelDia, minutosDe, mostrarEn } from './programacion.js';
 import { cargarEjemplo } from './ejemplo.js';
-import { prepararVideo, Rechazo } from './convertir.js';
+import { prepararVideo, prepararImagen, revisarSonido, Rechazo } from './convertir.js';
 import { vistaGuia } from './guia.js';
 import {
   vistaPlanes, vistaCalculo, describirPlan, cuantosTv, fechaCorta, pesos, totalDe, nuevoVencimiento, finDePrueba, PERIODOS, MAXIMO_TV, DIAS_PRUEBA, DIAS_GRACIA,
@@ -205,6 +205,7 @@ const tarjetaTv = (p) => html`
           <label class="campo">Lista de siempre
             <select data-cambio="tv-base">${opcionesLista(p.listaBase, 'Ninguna')}</select>
           </label>
+          <label class="tv-sonido"><input type="checkbox" data-cambio="tv-sonido" ${marca(p.sonido ? 'checked' : '')}>Con sonido</label>
           <button class="enlace" data-accion="quitar-ahora" hidden>Volver a lo programado</button>
           <div class="tv-botones">
             ${televisores[p.id] ? '' : html`<button class="boton principal" data-accion="vincular">Vincular televisor</button>`}
@@ -232,7 +233,8 @@ function senalDe(pantallaId) {
   const { detalle = '' } = ultimo;
   const noAbren = (detalle.match(/no abren: ([\w,-]+)/)?.[1] ?? '').split(',').map((id) => estado.medios.find((m) => m.id === id)?.nombre).filter(Boolean);
   const problema = noAbren.length ? `Este televisor no pudo abrir ${unir(noAbren.map((n) => `“${n}”`))} y lo salta. Vuelve a subirlo, o prueba con otro video.`
-    : detalle.includes('no queda espacio en el televisor') ? 'Este televisor no tiene espacio para descargar lo nuevo. Quita videos de sus listas.' : '';
+    : detalle.includes('no queda espacio en el televisor') ? 'Este televisor no tiene espacio para descargar lo nuevo. Quita videos de sus listas.'
+      : detalle.includes('sonido bloqueado') ? 'Para que suene, pulsen OK una vez en el control de ese televisor.' : '';
   return { viva, problema, bajando: ultimo.faltan > 0, texto: ultimo.faltan ? `Descargando ${ultimo.faltan === 1 ? '1 archivo' : `${ultimo.faltan} archivos`}` : 'Encendido', listaId: ultimo.listaId, detalle };
 }
 
@@ -296,7 +298,7 @@ function vistaContenido() {
         <h2>Videos e imágenes</h2>
         <label class="soltar" id="soltar">
           <strong>Arrastra aquí tus archivos</strong>
-          <span class="nota">Videos de hasta 1 minuto, como salen del celular, o imágenes JPG y PNG. Los videos pesados se achican solos.</span>
+          <span class="nota">Videos de hasta 1 minuto, como salen del celular, o imágenes JPG y PNG. Lo que pese mucho se achica solo.</span>
           <span class="boton">Elegir archivos</span>
           <input type="file" multiple accept="${Object.keys(TIPOS).join(',')},.mov,.m4v" data-cambio="subir">
         </label>
@@ -306,7 +308,7 @@ function vistaContenido() {
               <div class="medio" data-llave="medio-${m.id}">
                 <img src="${m.mini}" alt="">
                 <strong title="${m.nombre}">${m.nombre}</strong>
-                <span class="nota">${m.tipo === 'video' ? `Video, ${duracion(m.duracion)}` : 'Imagen'}, ${pesar(m.peso)}</span>
+                <span class="nota">${m.tipo === 'video' ? `Video, ${duracion(m.duracion)}` : 'Imagen'}, ${pesar(m.peso)}${COMO_SUENA[m.sonido]?.corto ?? ''}</span>
                 <button class="boton" data-accion="elegir-tv" data-id="${m.id}" ${marca(estado.pantallas.length ? '' : 'hidden')}>Elegir televisor</button>
                 <div class="medio-acciones">
                   <button class="enlace" data-accion="agregar" data-id="${m.id}" ${marca(abierta ? '' : 'hidden')}>Agregar a la lista</button>
@@ -355,6 +357,12 @@ function vistaContenido() {
     </section>`;
 }
 
+// Lo que se anota de un video que no va a sonar bien, y cómo se le dice a la persona al subirlo.
+const COMO_SUENA = {
+  sin: { corto: ', sin sonido', aviso: 'viene grabado sin sonido.' },
+  bajo: { corto: ', suena muy bajo', aviso: 'se grabó con el volumen muy bajo: casi no se va a oír.' },
+};
+
 const NO_ABRE = 'no se puede abrir. Expórtalo de nuevo como MP4 (H.264) o JPG.';
 const cargar = (nodo, evento) => new Promise((listo, fallo) => {
   nodo.addEventListener(evento, listo, { once: true });
@@ -401,6 +409,7 @@ async function analizar(archivo, tipo) {
 async function subirArchivos(archivos) {
   let nuevos = [];
   const problemas = [];
+  const avisos = [];
   let usado = estado.medios.reduce((t, m) => t + m.peso, 0);
   for (const original of archivos) {
     const nombre = `“${original.name}”`;
@@ -409,9 +418,13 @@ async function subirArchivos(archivos) {
       const tipo = tipoDe(original);
       if (!tipo) throw new Rechazo('no sirve para los televisores: usa un video MP4 o MOV, o una imagen JPG o PNG.');
       let archivo = original;
+      let sonido = null;
       if (tipo === 'video') {
         avisarAvance(`Revisando ${nombre}…`);
         archivo = await prepararVideo(original, MAXIMO_ARCHIVO, (parte) => avisarAvance(`Adaptando ${nombre} a los televisores, ${Math.round(parte * 100)} %.`, parte));
+        sonido = await revisarSonido(archivo);
+      } else {
+        archivo = await prepararImagen(original);
       }
       if (archivo.size > MAXIMO_ARCHIVO) throw new Rechazo(`pesa ${pesar(archivo.size)} y el máximo es 50 MB.`);
       if (usado + archivo.size > ESPACIO_CUENTA) throw new Rechazo('no cabe: borra contenido viejo para hacer espacio.');
@@ -421,7 +434,8 @@ async function subirArchivos(archivos) {
       const id = nuevoId();
       const trozos = await nube.guardarArchivo(id, archivo, mini, contar);
       usado += archivo.size;
-      nuevos.push({ id, nombre: original.name.replace(/\.[^.]+$/, ''), tipo, mime: archivo.type, peso: archivo.size, trozos, duracion: segundos, mini });
+      nuevos.push({ id, nombre: original.name.replace(/\.[^.]+$/, ''), tipo, mime: archivo.type, peso: archivo.size, trozos, duracion: segundos, mini, ...(sonido && { sonido }) });
+      if (sonido) avisos.push(`${nombre} ${COMO_SUENA[sonido].aviso}`);
     } catch (error) {
       problemas.push(`${nombre} ${error instanceof Rechazo ? error.message : `no se subió. ${explicar(error)}`}`);
     }
@@ -432,8 +446,9 @@ async function subirArchivos(archivos) {
     if (!(await cambiar((e) => { e.medios.push(...nuevos); }))) return { nuevos: [], problemas };
     for (const m of nuevos) nube.confirmarArchivo(m.id).catch(() => {});
   }
-  avisar(problemas.length ? problemas.join(' ') : nuevos.length === 1 ? 'Archivo guardado.' : `${nuevos.length} archivos guardados.`, { tipo: problemas.length ? 'error' : 'listo' });
-  return { nuevos, problemas };
+  const guardado = nuevos.length === 1 ? 'Archivo guardado.' : `${nuevos.length} archivos guardados.`;
+  avisar([...(problemas.length ? problemas : [guardado]), ...avisos].join(' '), { tipo: problemas.length ? 'error' : 'listo' });
+  return { nuevos, problemas: [...problemas, ...avisos] };
 }
 
 // Qué le espera a cada televisor después de publicar: cuándo se verá, o qué falta para que se vea.
@@ -1253,6 +1268,12 @@ const cambios = {
     const { nombre, listaBase: antes } = estado.pantallas.find((p) => p.id === id);
     const nueva = c.value || null;
     return cambiar(enTv(id, (p) => { p.listaBase = nueva; }), nueva ? `La lista de siempre de ${nombre} es “${nombreLista(nueva)}”.` : `${nombre} quedó sin lista de siempre.`, enTv(id, (p) => { p.listaBase = antes; }));
+  },
+  'tv-sonido'(c) {
+    const id = tvDe(c);
+    const { nombre } = estado.pantallas.find((p) => p.id === id);
+    const suena = c.checked;
+    return cambiar(enTv(id, (p) => { p.sonido = suena; }), suena ? `${nombre} va con sonido. El volumen se cambia con su control.` : `${nombre} quedó sin sonido.`, enTv(id, (p) => { p.sonido = !suena; }));
   },
   previa: (c) => { $('#previa').innerHTML = pintar(tiraDe(c.value)); },
   subir: (c) => subirYElegir([...c.files]),
