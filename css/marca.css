@@ -1,0 +1,82 @@
+/* El logo en movimiento y la entrada. Es el mismo lenguaje de la web y del portafolio de Super Ethical Games:
+   el hexágono se dibuja con luz, la estrella manda el pulso y la página se abre desde el centro del logo.
+   Las piezas del logo las pone logo() en js/interfaz.js; la de la entrada está escrita en index.html para que salga de primera. */
+@property --r { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
+.hexa { display: block; overflow: visible; }
+.hexa path { transform-box: view-box; transform-origin: 230.5px 170px; stroke-width: 0; }
+.hexa .hexa-estrella { transform-origin: 230.5px 129px; }
+
+/* Se dibuja una vez y se rellena. */
+.hexa-sello .hexa-bandas path { stroke-dasharray: 1; animation: marca-trazo .9s calc(var(--i) * .08s) var(--curva) both, marca-relleno .5s calc(.5s + var(--i) * .08s) ease-out both; }
+.hexa-sello .hexa-estrella { animation: marca-nace .7s .85s var(--curva) both; }
+/* Se dibuja y se borra mientras algo abre. */
+.hexa-carga .hexa-bandas path { fill: none; stroke-width: 5; stroke-dasharray: 1; animation: marca-carga 2s calc(var(--i) * .1s) var(--curva) infinite; }
+.hexa-carga .hexa-estrella { animation: marca-late 2s ease-in-out infinite; }
+
+.marca .hexa { flex: none; width: 38px; height: 38px; }
+.pie-marca .hexa { flex: none; width: 28px; height: 28px; }
+.marca:hover .hexa-estrella { animation: marca-guino .8s var(--curva); }
+/* La estrella de la cabecera gira mientras algo se guarda en la nube. */
+.ocupada .cabecera .hexa-estrella { animation: marca-gira 1.2s var(--curva) infinite; }
+
+/* Entrada: la decide js/entrada.js. Sin él, o con menos movimiento, no se ve. */
+.entrada-marca { display: none; position: fixed; inset: 0; z-index: 90; }
+.con-entrada { overflow: hidden; }
+.con-entrada .entrada-marca { display: block; }
+.entrada-fondo, .entrada-aro { --x: calc(var(--r) * .866); --y: calc(var(--r) * .5); position: absolute; inset: 0; }
+.entrada-fondo {
+  background: radial-gradient(46% 46% at 50% 46%, #15102a, var(--fondo));
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    50% calc(50% - var(--r)), calc(50% + var(--x)) calc(50% - var(--y)), calc(50% + var(--x)) calc(50% + var(--y)), 50% calc(50% + var(--r)), calc(50% - var(--x)) calc(50% + var(--y)), calc(50% - var(--x)) calc(50% - var(--y)), 50% calc(50% - var(--r)));
+}
+.entrada-aro { /* El borde encendido del hueco. */
+  background: var(--marca); opacity: 0;
+  clip-path: polygon(evenodd,
+    50% calc(50% - var(--r) - 5px), calc(50% + var(--x) + 4.3px) calc(50% - var(--y) - 2.5px), calc(50% + var(--x) + 4.3px) calc(50% + var(--y) + 2.5px), 50% calc(50% + var(--r) + 5px), calc(50% - var(--x) - 4.3px) calc(50% + var(--y) + 2.5px), calc(50% - var(--x) - 4.3px) calc(50% - var(--y) - 2.5px), 50% calc(50% - var(--r) - 5px),
+    50% calc(50% - var(--r)), calc(50% + var(--x)) calc(50% - var(--y)), calc(50% + var(--x)) calc(50% + var(--y)), 50% calc(50% + var(--r)), calc(50% - var(--x)) calc(50% + var(--y)), calc(50% - var(--x)) calc(50% - var(--y)), 50% calc(50% - var(--r)));
+}
+.entrada-centro { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; translate: -50% clamp(-124px, -15vw, -84px); }
+.entrada-centro .hexa, .entrada-onda { grid-area: 1 / 1; width: clamp(168px, 30vw, 248px); }
+.entrada-centro .hexa { filter: drop-shadow(0 0 16px rgb(150 90 255 / .55)); }
+.entrada-centro .hexa-bandas path { stroke-width: 3; stroke-dasharray: 1; animation: marca-trazo .85s calc(var(--i) * .08s) cubic-bezier(.5, 0, .2, 1) both, entrada-llena .4s calc(.75s + var(--i) * .05s) ease-out both; }
+.entrada-centro .hexa-estrella { animation: entrada-estrella .7s .85s var(--curva) both, marca-late 1.8s 1.8s ease-in-out infinite; }
+.entrada-en-app .entrada-centro .hexa { width: 116px; } /* El mismo tamaño del logo que muestra Android. */
+.entrada-en-app .entrada-centro .hexa-bandas path { animation: none; stroke-width: 0; }
+.entrada-en-app .entrada-centro .hexa-estrella { animation: entrada-destello .7s .1s var(--curva) both, marca-late 1.8s 1.8s ease-in-out infinite; }
+.entrada-en-app .entrada-onda { animation-delay: .3s; }
+.entrada-en-app .entrada-centro b, .entrada-en-app .entrada-centro span { animation-delay: .15s; }
+.entrada-onda {
+  aspect-ratio: 1 / 1.13; background: var(--marca); opacity: 0; animation: entrada-onda 1.8s 1s ease-out infinite;
+  clip-path: polygon(evenodd, 50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%, 50% 0, 50% 1.2%, 1.1% 25.6%, 1.1% 74.4%, 50% 98.8%, 98.9% 74.4%, 98.9% 25.6%, 50% 1.2%);
+}
+.entrada-centro p { margin-top: clamp(20px, 3vw, 34px); max-width: none; text-align: center; line-height: 1.4; }
+.entrada-centro b { display: block; white-space: nowrap; font-size: clamp(20px, 2.8vw, 30px); font-weight: 800; letter-spacing: -.02em; animation: entrada-letras .6s .9s var(--curva) both; }
+.entrada-centro span { display: block; margin-top: 6px; color: var(--cian); font-size: 14px; font-weight: 600; animation: marca-ve .5s 1.15s both; }
+
+.abre-entrada .entrada-marca { pointer-events: none; }
+.abre-entrada .entrada-fondo { animation: entrada-abre .75s cubic-bezier(.65, 0, .45, 1) both; }
+.abre-entrada .entrada-aro { animation: entrada-abre .75s cubic-bezier(.65, 0, .45, 1) both, entrada-aro .75s both; }
+.abre-entrada .entrada-centro { animation: entrada-sale .35s ease-in both; }
+
+@keyframes marca-trazo { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes marca-relleno { from { fill-opacity: 0; stroke-width: 4; } to { fill-opacity: 1; stroke-width: 0; } }
+@keyframes marca-nace { from { opacity: 0; transform: scale(0) rotate(-90deg); } }
+@keyframes marca-guino { 50% { transform: scale(1.5) rotate(45deg); } to { transform: rotate(90deg); } }
+@keyframes marca-gira { to { transform: rotate(180deg); } }
+@keyframes marca-carga { 0% { stroke-dashoffset: 1; } 45%, 65% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+@keyframes marca-late { 50% { opacity: .45; transform: scale(.8); } }
+@keyframes marca-ve { from { opacity: 0; } }
+@keyframes entrada-llena { from { fill-opacity: 0; } to { fill-opacity: 1; stroke-width: 0; } }
+@keyframes entrada-estrella { 0% { opacity: 0; transform: scale(0) rotate(-90deg); } 45% { opacity: 1; fill: #fff; transform: scale(1.9); } 100% { transform: none; } }
+@keyframes entrada-destello { 45% { fill: #fff; transform: scale(1.9); } }
+@keyframes entrada-onda { 0% { opacity: .8; scale: .98; } 60%, 100% { opacity: 0; scale: 2; } }
+@keyframes entrada-letras { from { opacity: 0; transform: translateY(12px); } }
+@keyframes entrada-abre { from { --r: 0px; } to { --r: 82vmax; } }
+@keyframes entrada-aro { 0% { opacity: 0; } 4%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes entrada-sale { to { opacity: 0; scale: 1.35; } }
+
+@media (max-width: 560px) { .marca .hexa { width: 32px; height: 32px; } }
+@media (prefers-reduced-motion: reduce) {
+  .hexa-carga .hexa-bandas path { fill: inherit; stroke-width: 0; }
+}
