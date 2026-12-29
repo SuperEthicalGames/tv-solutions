@@ -7,6 +7,8 @@
   <title>TV Solutions, pantalla</title>
   <link rel="icon" href="data:,">
   <script type="importmap">{"integrity":{"https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js":"sha384-MfjlSCRB5DyFkO5wROQ+8uZeqep+JTPVb5hYKXHxzkdia7TJzfPCdV9sxoTY6TFP","https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js":"sha384-bJqloEhIHdrx23IaJGxKfpNfnyNCD3rVVoknu//x4yktkvTIiIJwjm6mRCTU5rNj","https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js":"sha384-4ell4VyO4K84XgSsZRvybJ+IZjx9ZR3rVQyTezC6edNw/3eFUiiKCAIao58y9fCb","https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs":"sha384-Beo3SiGBDl8fGofUYw5nV0txFpcr11jjfjtbG4ksUxkJfCNUCI1VfX7uirqYnvAt"}}</script>
+  <!-- Los estilos van aquí adentro para que el televisor encienda con un solo archivo. La letra la pide js/pantalla.js.
+       Todo lo que se mueve está dentro de #mensaje: con contenido en pantalla no se dibuja nada de esto. -->
   <style>
     * { box-sizing: border-box; margin: 0; }
     html, body { height: 100%; background: #000; color: #fff; overflow: hidden; }
@@ -14,27 +16,84 @@
     .capa { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; opacity: 0; transition: opacity .35s linear; }
     .capa.visible { opacity: 1; }
     .vigia { position: fixed; inset: 0; width: 100%; height: 100%; }
-    #mensaje { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-content: center; justify-items: center; gap: 1.6vmin; padding: 6vmin; text-align: center; background: #07070c; }
+
+    #mensaje {
+      position: fixed; inset: 0; z-index: 2147483647; display: grid; align-content: center; justify-content: center; justify-items: center; gap: 3vmin; padding: 7vmin; text-align: center; transition: opacity .6s;
+      background: radial-gradient(75vmin 65vmin at 0 100%, rgba(190, 40, 240, .2), transparent), radial-gradient(75vmin 65vmin at 100% 0, rgba(4, 200, 250, .17), transparent), #07070c;
+    }
     #mensaje[hidden] { display: none; }
-    #mensaje h1 { font-size: 7vmin; line-height: 1.1; }
-    #mensaje > svg { width: 15vmin; margin-bottom: 2.4vmin; }
-    #mensaje p { font-size: 3.2vmin; color: #b5b4c9; max-width: 40ch; }
-    #vinculo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3vmin 6vmin; margin-top: 3vmin; }
-    #qr { width: 35vmin; margin: 0; border-radius: 1.4vmin; background: #fff; }
-    #qr[hidden] { display: none; }
-    #codigo { padding: 2vmin 5vmin; border: .7vmin solid; border-image: linear-gradient(100deg, #e53afc, #7c7fff 52%, #04f3fa) 1; background: #000; color: #fff; font-size: 16vmin; font-weight: 700; line-height: 1.1; letter-spacing: .06em; white-space: nowrap; }
+    #mensaje.sale { opacity: 0; }
+    #mensaje.sale .hexa { transform: scale(2.4); }
+    h1 { max-width: 20ch; font-size: 9vmin; font-weight: 800; line-height: 1.04; letter-spacing: -.04em; overflow-wrap: anywhere; }
+    #detalle { max-width: 38ch; margin-top: 2.4vmin; font-size: 3.4vmin; line-height: 1.4; color: #c9c8da; }
+
+    /* El logo: se dibuja con luz una vez y la estrella late. Mientras algo carga, se dibuja y se borra. */
+    .hexa { width: 30vmin; overflow: visible; transition: transform .6s cubic-bezier(.5, 0, .9, .5); }
+    .hexa-bandas path { stroke-width: 0; stroke-dasharray: 1; animation: trazo .9s calc(var(--i) * .1s) cubic-bezier(.2, .8, .2, 1) both, relleno .5s calc(.6s + var(--i) * .1s) both; }
+    .hexa-estrella { transform-origin: 230.5px 129px; animation: late 4.5s ease-in-out infinite; }
+    .espera .hexa-bandas path { fill: none; stroke-width: 5; animation: carga 2.4s calc(var(--i) * .12s) cubic-bezier(.2, .8, .2, 1) infinite; }
+    .espera .hexa-estrella { animation-duration: 2.4s; }
+
+    /* El código, una letra en cada hexágono. */
+    #codigo { display: flex; font-size: 9.6vmin; font-weight: 800; line-height: 1; }
     #codigo:empty { display: none; }
-    #firma { position: fixed; bottom: 4vmin; left: 0; right: 0; color: #77768f; font-size: 2.2vmin; font-weight: 600; }
-    @media (prefers-reduced-motion: reduce) { .capa { transition: none; } }
+    #codigo b { display: grid; place-items: center; width: 13.4vmin; height: 15.4vmin; margin-right: .9vmin; background: linear-gradient(100deg, #e53afc, #7c7fff 52%, #04f3fa) calc(var(--i) * 16.6%) 0 / 700% 100%; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); animation: llega .6s calc(.3s + var(--i) * .08s) cubic-bezier(.2, .8, .2, 1) both; }
+    #codigo b::before { content: attr(data-letra); display: grid; place-items: center; width: 12.6vmin; height: 14.5vmin; background: #0d0d16; clip-path: inherit; }
+    #codigo i { width: 2.6vmin; }
+
+    /* El QR, en el centro de un hexágono que manda ondas. */
+    #marco { position: relative; display: grid; place-items: center; }
+    #qr { position: relative; z-index: 1; width: 39vmin; border-radius: 1.6vmin; background: #fff; }
+    #qr[hidden], #qr[hidden] ~ .aro { display: none; }
+    .aro { position: absolute; width: 62vmin; height: 70vmin; overflow: visible; fill: none; stroke: url(#marca); stroke-width: 1.1; stroke-linejoin: round; }
+    .aro .cara { fill: #0d0d16; }
+    .aro .onda { transform-origin: 50px 56.5px; animation: onda 4.5s ease-out infinite; }
+    .aro .onda + .onda { animation-delay: 2.25s; }
+
+    .con-codigo { grid-template-columns: auto auto; }
+    .con-codigo#mensaje { justify-items: start; align-items: center; column-gap: 12vmin; text-align: left; }
+    .con-codigo .hexa { width: 15vmin; margin: 0 0 1vmin -2vmin; }
+    .con-codigo h1 { max-width: 10ch; font-size: 11.5vmin; }
+    .con-codigo #vinculo { display: contents; }
+    .con-codigo #marco { grid-column: 2; grid-row: 1 / span 3; width: 62vmin; height: 70vmin; }
+
+    #firma { position: fixed; bottom: 4vmin; left: 0; right: 0; color: #8d8ca6; font-size: 2.2vmin; font-weight: 600; text-align: center; }
+    #firma b { color: #f4f3fb; font-weight: 800; }
+
+    @media (max-aspect-ratio: 1/1) { /* Televisor puesto de pie. */
+      .con-codigo { grid-template-columns: auto; }
+      .con-codigo#mensaje { justify-items: center; text-align: center; row-gap: 5vmin; }
+      .con-codigo #marco { grid-column: 1; grid-row: auto; }
+      .con-codigo .hexa { margin: 0; }
+      #firma { font-size: 3vmin; }
+    }
+    @keyframes trazo { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+    @keyframes relleno { from { fill-opacity: 0; stroke-width: 4; } to { fill-opacity: 1; stroke-width: 0; } }
+    @keyframes carga { 0% { stroke-dashoffset: 1; } 45%, 65% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -1; } }
+    @keyframes late { 50% { opacity: .5; transform: scale(.78); } }
+    @keyframes llega { from { opacity: 0; transform: translateY(4vmin) scale(.7); } }
+    @keyframes onda { from { opacity: .75; transform: scale(1); } 70%, to { opacity: 0; transform: scale(1.22); } }
+    @media (prefers-reduced-motion: reduce) {
+      .capa, #mensaje, .hexa { transition: none; }
+      .hexa-bandas path, .hexa-estrella, #codigo b, .aro .onda { animation: none !important; }
+      .espera .hexa-bandas path { fill: inherit; stroke-width: 0; }
+      .aro .onda { opacity: 0; }
+    }
   </style>
 </head>
 <body>
-  <div id="mensaje">
-    <svg viewBox="140 64 181 212" aria-hidden="true"><defs><linearGradient id="marca" gradientUnits="userSpaceOnUse" x1="146" y1="150" x2="315" y2="190"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient></defs><path fill="url(#marca)" d="M224 70 146 118v22l78 47v-24l-55-35 55-35zM146 158l78 48v64l-78-48v-22l59 37v-21l-59-36zM237 70l78 48v22l-78 47v-24l55-35-55-35zM315 158l-78 48v64l78-48v-22l-59 37v-21l59-36zM230.500 104q3.500 21.500 30 25-26.500 3.500-30 25-3.500-21.500-30-25 26.500-3.500 30-25z"/></svg>
-    <h1 id="titulo">Preparando el televisor…</h1>
-    <p id="detalle"></p>
-    <div id="vinculo"><svg id="qr" viewBox="-4 -4 37 37" role="img" aria-label="Código QR para vincular este televisor" shape-rendering="crispEdges" hidden><path d=""/></svg><strong id="codigo"></strong></div>
-    <span id="firma">Super Ethical Games</span>
+  <div id="mensaje" class="espera">
+    <svg class="hexa" viewBox="126 66 209 209" aria-hidden="true"><defs><linearGradient id="marca" gradientUnits="userSpaceOnUse" x1="146" y1="150" x2="315" y2="190"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient></defs>
+      <g fill="url(#marca)" stroke="url(#marca)" stroke-linejoin="round"><g class="hexa-bandas"><path pathLength="1" style="--i:0" d="M224 70 146 118v22l78 47v-24l-55-35 55-35z"/><path pathLength="1" style="--i:1" d="m146 158 78 48v64l-78-48v-22l59 37v-21l-59-36z"/><path pathLength="1" style="--i:2" d="m237 70 78 48v22l-78 47v-24l55-35-55-35z"/><path pathLength="1" style="--i:3" d="m315 158-78 48v64l78-48v-22l-59 37v-21l59-36z"/></g><path class="hexa-estrella" stroke="none" d="M230.5 104q3.5 21.5 30 25-26.5 3.5-30 25-3.5-21.5-30-25 26.5-3.5 30-25z"/></g></svg>
+    <div><h1 id="titulo">Preparando el televisor…</h1><p id="detalle"></p></div>
+    <div id="vinculo">
+      <strong id="codigo"></strong>
+      <div id="marco">
+        <svg id="qr" viewBox="-4 -4 37 37" role="img" aria-label="Código QR para vincular este televisor" shape-rendering="crispEdges" hidden><path d=""/></svg>
+        <svg class="aro" viewBox="0 0 100 113" aria-hidden="true"><defs><linearGradient id="del-aro"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#7c7fff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient></defs><g stroke="url(#del-aro)"><path class="onda" d="M50 1 98 29v55l-48 28L2 84V29z"/><path class="onda" d="M50 1 98 29v55l-48 28L2 84V29z"/><path class="cara" d="M50 1 98 29v55l-48 28L2 84V29z"/></g></svg>
+      </div>
+    </div>
+    <span id="firma"><b>TV Solutions</b>, de Super Ethical Games</span>
   </div>
   <script type="module" src="js/pantalla.js"></script>
 </body>

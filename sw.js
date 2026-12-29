@@ -34,8 +34,20 @@ async function responder(pedido, url) {
   return Promise.race([red.catch(() => guardado), tarde]);
 }
 
+// La letra casi nunca cambia: la primera vez se baja y después sale siempre de la copia.
+const DE_LA_LETRA = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
+async function letra(pedido) {
+  const copia = await caches.open(COPIA);
+  const guardada = await copia.match(pedido, { ignoreVary: true });
+  if (guardada) return guardada;
+  const respuesta = await fetch(pedido);
+  if (respuesta.ok) copia.put(pedido, respuesta.clone());
+  return respuesta;
+}
+
 self.addEventListener('fetch', (evento) => {
   const url = new URL(evento.request.url);
+  if (DE_LA_LETRA.includes(url.origin) && evento.request.mode === 'cors') return evento.respondWith(letra(evento.request)); // La página de control la pide de otro modo y sigue directo.
   const deLaPantalla = esPantalla(url) || ARCHIVOS.some((a) => new URL(a, self.registration.scope).href === url.origin + url.pathname);
   if (evento.request.method === 'GET' && deLaPantalla) evento.respondWith(responder(evento.request, url));
 });

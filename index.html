@@ -8,19 +8,31 @@
   <meta name="color-scheme" content="dark">
   <title>TV Solutions, de Super Ethical Games</title>
   <script src="js/televisor.js"></script>
+  <script src="js/entrada.js"></script>
   <!-- Huellas de las bibliotecas externas: si alguien las altera en el camino, el navegador no las ejecuta.
        Al cambiar este bloque hay que actualizar su huella en firebase.json; pruebas/revisar.mjs lo comprueba. -->
   <script type="importmap">{"integrity":{"https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js":"sha384-MfjlSCRB5DyFkO5wROQ+8uZeqep+JTPVb5hYKXHxzkdia7TJzfPCdV9sxoTY6TFP","https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js":"sha384-bJqloEhIHdrx23IaJGxKfpNfnyNCD3rVVoknu//x4yktkvTIiIJwjm6mRCTU5rNj","https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js":"sha384-4ell4VyO4K84XgSsZRvybJ+IZjx9ZR3rVQyTezC6edNw/3eFUiiKCAIao58y9fCb","https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs":"sha384-Beo3SiGBDl8fGofUYw5nV0txFpcr11jjfjtbG4ksUxkJfCNUCI1VfX7uirqYnvAt"}}</script>
   <link rel="icon" href="img/logo.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&display=swap">
   <link rel="stylesheet" href="css/panel.css">
+  <link rel="stylesheet" href="css/marca.css">
   <link rel="stylesheet" href="css/recorrido.css">
 </head>
 <body>
   <a class="saltar" href="#vista">Saltar al contenido</a>
+  <!-- Sale mientras abre la cuenta: ver js/entrada.js. -->
+  <div class="entrada-marca" aria-hidden="true">
+    <i class="entrada-fondo"></i><i class="entrada-aro"></i>
+    <div class="entrada-centro"><i class="entrada-onda"></i>
+      <svg class="hexa" viewBox="126 66 209 209"><defs><linearGradient id="de-entrada" gradientUnits="userSpaceOnUse" x1="146" y1="150" x2="315" y2="190"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient></defs>
+        <g fill="url(#de-entrada)" stroke="url(#de-entrada)" stroke-linejoin="round"><g class="hexa-bandas"><path pathLength="1" style="--i:0" d="M224 70 146 118v22l78 47v-24l-55-35 55-35z"/><path pathLength="1" style="--i:1" d="m146 158 78 48v64l-78-48v-22l59 37v-21l-59-36z"/><path pathLength="1" style="--i:2" d="m237 70 78 48v22l-78 47v-24l55-35-55-35z"/><path pathLength="1" style="--i:3" d="m315 158-78 48v64l78-48v-22l-59 37v-21l59-36z"/></g><path class="hexa-estrella" stroke="none" d="M230.5 104q3.5 21.5 30 25-26.5 3.5-30 25-3.5-21.5-30-25 26.5-3.5 30-25z"/></g></svg>
+      <p><b>TV Solutions</b><span>Super Ethical Games</span></p>
+    </div>
+  </div>
   <header class="cabecera">
-    <h1 class="marca"><img src="img/logo.svg" alt="" width="36" height="36"><span>TV Solutions<small>Super Ethical Games</small></span></h1>
+    <h1 class="marca"><img src="img/logo.svg" alt="" width="38" height="38" data-logo><span>TV Solutions<small>Super Ethical Games</small></span></h1>
     <nav aria-label="Secciones" hidden>
       <button type="button" data-accion="ir" data-vista="televisores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8"/></svg>Televisores</button>
       <button type="button" data-accion="ir" data-vista="contenido"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>Contenido</button>
@@ -37,7 +49,7 @@
   <p id="sin-internet" class="sin-internet" role="status" hidden>Estás sin internet. Los cambios no se guardan hasta que vuelva.</p>
   <main id="vista" tabindex="-1"><section class="cargando"><h2>Abriendo…</h2></section></main>
   <footer class="pie">
-    <p class="pie-marca"><img src="img/logo.svg" alt="" width="28" height="28">Super Ethical Games</p>
+    <p class="pie-marca"><img src="img/logo.svg" alt="" width="28" height="28" data-logo>Super Ethical Games</p>
     <a href="condiciones.html">Condiciones</a>
     <a href="privacidad.html">Privacidad</a>
   </footer>
