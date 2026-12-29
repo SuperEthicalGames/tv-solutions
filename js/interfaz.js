@@ -27,11 +27,24 @@ const TRAZOS = [
 export const ESTRELLA = 'M230.500 104q3.500 21.500 30 25-26.500 3.500-30 25-3.500-21.500-30-25 26.500-3.500 30-25z';
 const degradado = (id) => html`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="146" y1="150" x2="315" y2="190"><stop offset="0" stop-color="#e53afc"/><stop offset=".5" stop-color="#6c78ff"/><stop offset="1" stop-color="#04f3fa"/></linearGradient>`;
 
-export const logo = () => html`
-  <svg class="logo" viewBox="140 64 181 212" aria-hidden="true"><defs>${degradado('del-logo')}</defs>
-    <g fill="none" stroke="url(#del-logo)" stroke-width="3.500" stroke-linejoin="round">${TRAZOS.map((d) => html`<path pathLength="1" d="${d}"/>`)}</g>
-    <path class="logo-estrella" fill="url(#del-logo)" d="${ESTRELLA}"/>
+let logos = 0;
+/** El logo que se mueve. `modo`: sello (se dibuja una vez) o carga (se dibuja y se borra mientras algo abre). Los movimientos están en css/marca.css. */
+export function logo(modo = 'sello') {
+  const id = `del-logo-${++logos}`; // Cada uno con su degradado: si se borra el que lo tiene, los demás se quedarían sin color.
+  return html`
+  <svg class="hexa hexa-${modo}" viewBox="126 66 209 209" aria-hidden="true"><defs>${degradado(id)}</defs>
+    <g fill="url(#${id})" stroke="url(#${id})" stroke-linejoin="round"><g class="hexa-bandas">${TRAZOS.map((d, i) => html`<path pathLength="1" style="--i:${i}" d="${d}"/>`)}</g><path class="hexa-estrella" stroke="none" d="${ESTRELLA}"/></g>
   </svg>`;
+}
+
+/** Cambia por el logo que se mueve las imágenes marcadas con data-logo. Sin JavaScript queda el logo quieto. */
+export function animarLogos(raiz = document) {
+  for (const imagen of raiz.querySelectorAll('img[data-logo]')) {
+    const molde = document.createElement('template');
+    molde.innerHTML = pintar(logo());
+    imagen.replaceWith(molde.content.firstElementChild);
+  }
+}
 
 // Emblema de los cuadros: el contorno del hexágono con un signo adentro.
 const SIGNOS = {

@@ -73,7 +73,7 @@ const PASOS = (direccionTv, { pulsar, escribir, elegir, subir, cambiar }) => {
       hacer: async () => { await escribir('#dialogo input', 'ABC 234'); await pulsar('#dialogo .principal'); },
     },
     {
-      parte: 2, titulo: 'Ya está funcionando', en: '.tv-cristal',
+      parte: 2, titulo: 'Ya está funcionando', en: '.tv-vista',
       texto: 'El televisor descarga la lista y la repite, aunque después se vaya el internet. Aquí ves si está encendido, descargando o sin señal.',
     },
     {

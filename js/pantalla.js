@@ -35,13 +35,39 @@ let db;
 let uid;
 let cuenta;
 
-function mensaje(titulo, detalle, codigo = '', qr = '') {
+// La letra de la marca se pide aparte: con internet lento o sin él, el televisor arranca igual con la suya. sw.js la guarda.
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', crossOrigin: 'anonymous', href: 'https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&display=swap' }));
+
+// espera: el logo se dibuja y se borra porque algo está cargando. Repetir el mismo mensaje no reinicia las animaciones.
+function mensaje(titulo, detalle, { codigo = '', qr = '', espera = false } = {}) {
+  const cuadro = $('mensaje');
   $('titulo').textContent = titulo;
   $('detalle').textContent = detalle;
-  $('codigo').textContent = codigo;
-  $('qr')?.toggleAttribute('hidden', !qr); // Con internet lento, sw.js puede dar un tv.html anterior al QR.
-  $('qr')?.firstElementChild.setAttribute('d', qr);
-  $('mensaje').hidden = false;
+  if ($('codigo').dataset.codigo !== codigo) {
+    $('codigo').dataset.codigo = codigo;
+    $('codigo').setAttribute('aria-label', codigo);
+    $('codigo').replaceChildren(...[...codigo].map((letra, i) => {
+      if (letra === ' ') return document.createElement('i');
+      const casilla = document.createElement('b');
+      casilla.dataset.letra = letra;
+      casilla.style.setProperty('--i', i);
+      return casilla;
+    }));
+  }
+  $('qr').toggleAttribute('hidden', !qr);
+  $('qr').firstElementChild.setAttribute('d', qr);
+  cuadro.classList.toggle('con-codigo', Boolean(codigo));
+  cuadro.classList.toggle('espera', espera);
+  cuadro.classList.remove('sale');
+  cuadro.hidden = false;
+}
+
+// Se desvanece sobre lo primero que se reproduce.
+function quitarMensaje() {
+  const cuadro = $('mensaje');
+  if (cuadro.hidden || cuadro.classList.contains('sale')) return;
+  cuadro.classList.add('sale');
+  setTimeout(() => { if (cuadro.classList.contains('sale')) cuadro.hidden = true; }, 650); // Si entretanto salió otro mensaje, se queda.
 }
 
 /* ---------- Reproducción ---------- */
@@ -366,8 +392,8 @@ function anotarLista(listaId) {
 
 function mensajeSinContenido() {
   const pantalla = estado.pantallas.find((p) => p.id === pantallaId);
-  if (!pantalla) mensaje('Buscando el contenido…', 'Si no aparece nada, revisa este televisor en la página de control.');
-  else if (faltan) mensaje(pantalla.nombre, `Descargando su contenido. ${faltan === 1 ? 'Falta 1 archivo' : `Faltan ${faltan} archivos`}.`);
+  if (!pantalla) mensaje('Buscando el contenido…', 'Si no aparece nada, revisa este televisor en la página de control.', { espera: true });
+  else if (faltan) mensaje(pantalla.nombre, `Descargando su contenido. ${faltan === 1 ? 'Falta 1 archivo' : `Faltan ${faltan} archivos`}.`, { espera: true });
   else mensaje(pantalla.nombre, 'Encendido y esperando contenido. Agrega una lista desde la página de control.');
 }
 
@@ -466,7 +492,7 @@ async function reproducir() {
     // Aparece encima del anterior, que se retira cuando ya no se ve: así no hay parpadeo.
     nodo.style.zIndex = ++capa;
     nodo.classList.add('visible');
-    $('mensaje').hidden = true;
+    quitarMensaje();
     if (termino) conteo.demora = Math.max(conteo.demora, Date.now() - termino);
     const retirado = (anterior ? pausa(500).then(anterior.retirar) : Promise.resolve()).then(() => { if (!esVideo) vigilar(true); });
 
@@ -689,14 +715,14 @@ async function pedirCodigo() {
   const aviso = nube.doc(db, 'codigos', codigo);
   await nube.setDoc(aviso, { tv: uid, creado: nube.serverTimestamp() });
   const qr = await dibujarQR(codigo);
-  mensaje('Vincula este televisor', qr ? 'Escanea el QR con la cámara del celular, o escribe el código en la página de control.' : 'En la página de control pulsa “Vincular televisor” y escribe este código.', `${codigo.slice(0, 3)} ${codigo.slice(3)}`, qr);
+  mensaje('Vincula este televisor', qr ? 'Escanea el QR con la cámara del celular, o escribe el código en la página de control.' : 'En la página de control pulsa “Vincular televisor” y escribe este código.', { codigo: `${codigo.slice(0, 3)} ${codigo.slice(3)}`, qr });
   anotarVinculo(codigo);
   let renovar;
   const dejarDeEscuchar = nube.onSnapshot(aviso, (copia) => {
     if (!copia.get('cuenta')) return;
     dejarDeEscuchar();
     clearTimeout(renovar);
-    mensaje('Televisor vinculado', 'Buscando su contenido…');
+    mensaje('Televisor vinculado', 'Buscando su contenido…', { espera: true });
     seguirCuenta(copia.get('cuenta'));
     nube.deleteDoc(aviso).catch(() => {});
   }, volverAIntentar);
@@ -742,6 +768,15 @@ const pantallaCompleta = () => {
 };
 addEventListener('click', () => { pantallaCompleta(); desbloquearSonido(); });
 addEventListener('keydown', (evento) => { if (evento.key === 'Enter') { pantallaCompleta(); desbloquearSonido(); } }); // Botón OK del control remoto.
+
+// En un computador, la flecha del ratón se quita de encima del contenido cuando nadie la mueve.
+let reposo;
+const guardarFlecha = () => {
+  document.documentElement.style.cursor = '';
+  clearTimeout(reposo);
+  reposo = setTimeout(() => { document.documentElement.style.cursor = 'none'; }, 3000);
+};
+if (!PREVIA && /Windows NT|Macintosh|X11|CrOS/.test(navigator.userAgent) && !/Web0S|Tizen/i.test(navigator.userAgent)) { guardarFlecha(); addEventListener('mousemove', guardarFlecha); }
 
 const despierta = () => navigator.wakeLock?.request('screen').catch(() => {});
 despierta();

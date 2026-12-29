@@ -15,7 +15,7 @@ import {
 import { crearRecorrido, CODIGO_PRACTICA } from './recorrido.js';
 import { hayCast, prepararCast, preguntarAlTelevisor } from './cast.js';
 import {
-  $, html, marca, pintar, logo, ESTRELLA, avisar, ocultarAviso, modo, preguntar, confirmar, celebrar, transitar, redibujarCon, trabajando,
+  $, html, marca, pintar, logo, animarLogos, ESTRELLA, avisar, ocultarAviso, modo, preguntar, confirmar, celebrar, transitar, redibujarCon, trabajando, quieto,
 } from './interfaz.js';
 
 const MB = 1024 * 1024;
@@ -196,7 +196,13 @@ function vistaTelevisores() {
 
 const tarjetaTv = (p) => html`
         <article class="tv" data-tv="${p.id}" data-llave="tv-${p.id}">
-          <div class="tv-cristal"><span class="tv-sin">Sin contenido</span><img alt="" hidden><span class="tv-estado"></span><i class="tv-baja" hidden></i></div>
+          <div class="tv-vista">
+            <div class="tv-aparato">
+              <img class="tv-luz" alt="" hidden>
+              <div class="tv-cristal"><span class="tv-sin">Sin contenido</span><div class="tv-fotos"></div><i class="tv-baja" hidden></i></div>
+            </div>
+            <span class="tv-estado"></span>
+          </div>
           <div class="tv-nombre">
             <input value="${p.nombre}" aria-label="Nombre del televisor" data-cambio="tv-nombre" maxlength="40">
             <input value="${p.sede}" aria-label="Sede" placeholder="Escribe la sede" data-cambio="tv-sede" maxlength="40">
@@ -209,7 +215,7 @@ const tarjetaTv = (p) => html`
           <button class="enlace" data-accion="quitar-ahora" hidden>Volver a lo programado</button>
           <div class="tv-botones">
             ${televisores[p.id] ? '' : html`<button class="boton principal" data-accion="vincular">Vincular televisor</button>`}
-            <button class="boton ${televisores[p.id] ? 'principal' : ''}" data-accion="cambiar-ahora">Cambiar ahora</button>
+            <button class="boton ${televisores[p.id] && estado.pantallas.length === 1 ? 'principal' : ''}" data-accion="cambiar-ahora">Cambiar ahora</button>
             <button class="boton" data-accion="abrir-tv">Ver aquí</button>
           </div>
           <div class="tv-enlaces">
@@ -258,6 +264,31 @@ function pintarResumen() {
   $('[data-accion=todos-programado]').hidden = total < 2 || !estado.pantallas.some((p) => p.ahora?.hasta > Date.now());
 }
 
+// Lo que se ve en el televisor dibujado: las miniaturas de su lista, una tras otra, y la luz que dan.
+function ponerFotos(tarjeta, elementos) {
+  const fotos = $('.tv-fotos', tarjeta);
+  const medios = [...new Set(elementos.map((e) => e.medio))].slice(0, 6);
+  const clave = medios.map((m) => m.id).join();
+  if (fotos.dataset.clave === clave) return; // Así no vuelve a empezar cada vez que llega una señal.
+  fotos.dataset.clave = clave;
+  fotos.innerHTML = pintar(medios.map((m, i) => html`<img src="${m.mini}" alt="" class="${i ? '' : 'puesta'}">`));
+  $('.tv-sin', tarjeta).hidden = medios.length > 0;
+  const luz = $('.tv-luz', tarjeta);
+  luz.hidden = !medios.length;
+  if (medios.length) luz.src = medios[0].mini;
+}
+setInterval(() => {
+  if (quieto.matches || document.hidden) return;
+  for (const fotos of document.querySelectorAll('.tv.viva .tv-fotos')) {
+    if (fotos.children.length < 2) continue;
+    const puesta = $('.puesta', fotos);
+    const sigue = puesta.nextElementSibling ?? fotos.firstElementChild;
+    puesta.classList.remove('puesta');
+    sigue.classList.add('puesta');
+    $('.tv-luz', fotos.closest('.tv')).src = sigue.src;
+  }
+}, 4500);
+
 // Actualiza solo lo que está en vivo, para no interrumpir lo que se esté escribiendo.
 function pintarEnVivo() {
   pintarResumen();
@@ -267,17 +298,14 @@ function pintarEnVivo() {
     if (!pantalla) continue;
     const senal = senalDe(pantalla.id);
     const vigente = listaVigente(estado, pantalla.id, momento);
-    const medio = vigente && elementosDe(estado, vigente.listaId)[0].medio;
     const muestra = senal.viva && senal.listaId === vigente?.listaId && !diaSimulado;
-    const imagen = $('.tv-cristal img', tarjeta);
     tarjeta.classList.toggle('viva', senal.viva);
     tarjeta.classList.toggle('apagada', !senal.viva);
+    tarjeta.classList.toggle('sin-senal', !senal.viva && Boolean(televisores[pantalla.id]));
     $('.tv-baja', tarjeta).hidden = !senal.bajando;
     $('.tv-estado', tarjeta).textContent = senal.texto;
     $('.tv-estado', tarjeta).title = acceso.admin ? senal.detalle ?? '' : ''; // Al administrador le sirve para dar soporte.
-    $('.tv-sin', tarjeta).hidden = Boolean(medio);
-    imagen.hidden = !medio;
-    if (medio && imagen.getAttribute('src') !== medio.mini) imagen.src = medio.mini;
+    ponerFotos(tarjeta, vigente ? elementosDe(estado, vigente.listaId) : []);
     $('.tv-ahora', tarjeta).innerHTML = pintar(vigente
       ? html`${muestra ? 'Muestra' : senal.viva && !diaSimulado ? 'Pasa a' : 'Mostraría'} <strong>${nombreLista(vigente.listaId)}</strong>.${senal.problema && html`<br><span class="problema">${senal.problema}</span>`}<br><span class="nota">${RAZONES[vigente.motivo]}${vigente.motivo === 'ahora' ? ` hasta las ${new Date(pantalla.ahora.hasta).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}` : '.'}</span>`
       : html`No tiene nada para mostrar. Elige una lista con contenido.`);
@@ -287,18 +315,23 @@ function pintarEnVivo() {
 
 /* ---------- Contenido ---------- */
 
+// Cada tramo ocupa lo que dura, para ver de un vistazo a qué se le da más tiempo.
+const vuelta = (elementos) => html`
+  <div class="vuelta" aria-hidden="true">${elementos.map((e, i) => html`<i style="flex-grow: ${Math.max(1, Math.round(segundosDe(e) || 1))}; --i: ${i}" title="${e.medio.nombre}, ${duracion(segundosDe(e))}"><img src="${e.medio.mini}" alt=""></i>`)}</div>`;
+
 function vistaContenido() {
   if (!lista(listaAbierta)) listaAbierta = estado.listas[0]?.id ?? null;
   const abierta = lista(listaAbierta);
   const elementos = abierta ? elementosDe(estado, abierta.id) : [];
   const usado = estado.medios.reduce((t, m) => t + m.peso, 0);
   return html`
-    <section class="columnas">
-      <div class="panel">
-        <h2>Videos e imágenes</h2>
+    <section class="columnas contenido">
+      <div class="suelto">
+        <h2 class="grande">Videos e imágenes</h2>
         <label class="soltar" id="soltar">
-          <strong>Arrastra aquí tus archivos</strong>
-          <span class="nota">Videos de hasta 1 minuto, como salen del celular, o imágenes JPG y PNG. Lo que pese mucho se achica solo.</span>
+          <svg class="soltar-signo" viewBox="0 0 100 100" aria-hidden="true"><path class="soltar-borde" d="M50 4 90 27v46L50 96 10 73V27z"/><path class="soltar-flecha" d="M50 68V33M36 46l14-14 14 14"/></svg>
+          <span class="soltar-texto"><strong>Arrastra aquí tus archivos</strong>
+          <span class="nota">Videos de hasta 1 minuto, como salen del celular, o imágenes JPG y PNG. Lo que pese mucho se achica solo.</span></span>
           <span class="boton">Elegir archivos</span>
           <input type="file" multiple accept="${Object.keys(TIPOS).join(',')},.mov,.m4v" data-cambio="subir">
         </label>
@@ -321,7 +354,7 @@ function vistaContenido() {
           <progress max="${ESPACIO_CUENTA}" value="${usado}"></progress>
         </div>
       </div>
-      <div class="panel">
+      <div class="panel listas">
         <h2>Listas de reproducción</h2>
         <div class="pestanas">
           ${estado.listas.map((l) => html`<button data-accion="abrir-lista" data-id="${l.id}" aria-pressed="${l.id === listaAbierta}">${l.nombre}</button>`)}
@@ -332,6 +365,7 @@ function vistaContenido() {
             <input value="${abierta.nombre}" data-cambio="nombre-lista" maxlength="40">
           </label>
           ${elementos.length ? html`
+            ${vuelta(elementos)}
             <ol class="elementos">
               ${elementos.map((e, i) => html`
                 <li class="elemento" data-llave="elemento-${e.id}">
@@ -519,6 +553,9 @@ function describirLibre(r) {
   return `Del ${mismoMes ? fechaDe(r.desde).getDate() : completa(r.desde)} al ${completa(r.hasta)}`;
 }
 
+const TONOS = ['#e53afc', '#2be7f6', '#8f83ff', '#ff8fc7', '#7fd1ff', '#c9a2ff'];
+const tonoDe = (listaId) => { const i = estado.listas.findIndex((l) => l.id === listaId); return i < 0 ? 'transparent' : TONOS[i % TONOS.length]; };
+
 function vistaProgramacion() {
   if (!estado.pantallas.length || !estado.listas.length) {
     return html`<section class="panel"><h2>Programación</h2><p>Primero necesitas al menos un televisor y una lista con contenido.</p></section>`;
@@ -526,6 +563,28 @@ function vistaProgramacion() {
   const hoy = momentoActual(estado);
   const semana = Array.from({ length: 7 }, (_, i) => new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i));
   return html`
+    <section class="suelto">
+      <h2 class="grande">Lo que se verá los próximos 7 días</h2>
+      <div class="desplaza">
+        <table class="semana">
+          <thead><tr><th scope="col">Televisor</th>${semana.map((d, i) => html`<th scope="col">${i ? mayuscula(DIAS[d.getDay()]) : 'Hoy'} ${d.getDate()}</th>`)}</tr></thead>
+          <tbody>
+            ${estado.pantallas.map((p) => html`
+              <tr><th scope="row">${p.nombre}</th>
+                ${semana.map((d) => {
+                  const tramos = tramosDelDia(estado, p.id, d);
+                  return html`<td class="${tramos.some((t) => t.motivo === 'libre') ? 'libre' : ''}">
+                    ${tramos.map((t) => html`<div class="tramo" style="--tono: ${tonoDe(t.listaId)}">${tramos.length > 1 && html`<span class="hora">${t.desde ? horaDe(t.desde) : 'Al empezar el día'}</span>`}${t.listaId ? nombreLista(t.listaId) : 'Nada'}</div>`)}
+                  </td>`;
+                })}
+              </tr>`)}
+          </tbody>
+        </table>
+      </div>
+      <p class="nota">En amarillo, los días que no trabajas.</p>
+    </section>
+
+    <div class="columnas reglamento">
     <section class="panel">
       <div class="titular">
         <h2>Días que no trabajas</h2>
@@ -579,27 +638,7 @@ function vistaProgramacion() {
         </div>
       </form>
     </section>
-
-    <section class="panel">
-      <h2>Lo que se verá los próximos 7 días</h2>
-      <div class="desplaza">
-        <table class="semana">
-          <thead><tr><th scope="col">Televisor</th>${semana.map((d, i) => html`<th scope="col">${i ? mayuscula(DIAS[d.getDay()]) : 'Hoy'} ${d.getDate()}</th>`)}</tr></thead>
-          <tbody>
-            ${estado.pantallas.map((p) => html`
-              <tr><th scope="row">${p.nombre}</th>
-                ${semana.map((d) => {
-                  const tramos = tramosDelDia(estado, p.id, d);
-                  return html`<td class="${tramos.some((t) => t.motivo === 'libre') ? 'libre' : ''}">
-                    ${tramos.map((t) => html`<div class="tramo">${tramos.length > 1 && html`<span class="hora">${t.desde ? horaDe(t.desde) : 'Al empezar el día'}</span>`}${t.listaId ? nombreLista(t.listaId) : 'Nada'}</div>`)}
-                  </td>`;
-                })}
-              </tr>`)}
-          </tbody>
-        </table>
-      </div>
-      <p class="nota">En amarillo, los días que no trabajas.</p>
-    </section>`;
+    </div>`;
 }
 
 /* ---------- Clientes (solo el administrador) ---------- */
@@ -729,8 +768,21 @@ const cubo = () => html`
     <div class="cubo-cara derecha">${muestraTv(1, 2)}${muestraTv(0, 4)}</div>
   </div>`;
 
+let tinta = null;
+// Se apaga al salir de la portada, para que no gaste batería donde no se ve.
+async function moverTinta() {
+  const lienzo = $('.tinta');
+  if (tinta?.lienzo === lienzo) return;
+  tinta?.control?.parar();
+  tinta = lienzo && { lienzo };
+  if (!lienzo || quieto.matches) return;
+  await import('./liquido.js').catch(() => {}); // Sin él, la portada queda con su luz fija.
+  if (lienzo.isConnected && window.Liquido) tinta.control = window.Liquido.iniciar(lienzo, { contenedor: lienzo.parentElement, ajustes: { intensidad: 0.16, corriente: 0.5, techo: 0.42 } });
+}
+
 const vistaPortada = () => html`
   <section class="portada">
+    <canvas class="tinta" aria-hidden="true"></canvas>
     <div class="portada-texto">
       <h2>Los televisores de tu negocio, al día desde el celular</h2>
       <p>Sube tus promociones y precios, elige en qué pantalla se ven y a qué hora. En el local solo encienden los televisores.</p>
@@ -768,6 +820,8 @@ const vistaInvitacion = () => html`
     ${mandarCodigo()}
   </section>`;
 
+let dibujada = null; // La sección que está en pantalla: solo se animan los cambios dentro de la misma.
+
 // Lo que se ve antes de tener acceso: entrar, esperar o pedir permiso.
 function pintarEntrada(...partes) {
   entrada = partes;
@@ -775,13 +829,18 @@ function pintarEntrada(...partes) {
   if (seVe(vista)) return dibujar();
   const [titulo, detalle, boton] = entrada;
   pintarCabecera();
+  const cargando = !detalle && !boton;
+  if (cargando && $('.cargando .hexa')) { $('.cargando h2').textContent = titulo; return; }
+  dibujada = null;
   $('#vista').innerHTML = pintar(boton?.[0] === 'entrar' ? (porVincular ? vistaInvitacion() : vistaPortada())
-    : !detalle && !boton ? html`<section class="cargando">${logo()}<h2>${titulo}</h2></section>`
+    : cargando ? html`<section class="cargando">${logo('carga')}<h2>${titulo}</h2></section>`
       : html`<section class="panel entrada">${logo()}<h2>${titulo}</h2>${detalle && html`<p>${detalle}</p>`}
         ${boton && html`<button class="boton principal" data-accion="${boton[0]}">${boton[1]}</button>`}
         ${!['salir', 'recargar'].includes(boton?.[0]) && html`<button class="enlace" data-accion="salir">Usar otra cuenta</button>`}
         ${porVincular && mandarCodigo()}
       </section>`);
+  moverTinta();
+  if (!cargando) dispatchEvent(new Event('pagina-lista'));
 }
 
 const VISTAS = {
@@ -794,12 +853,19 @@ const VISTAS = {
   cuenta: vistaCuenta,
 };
 
-let dibujada = null; // La sección que está en pantalla: solo se animan los cambios dentro de la misma.
+let relojEstreno;
 function dibujar() {
   if (!seVe(vista)) return;
   pintarCabecera();
+  if (dibujada !== vista && !aparte) { // La primera vez que se abre una sección, sus partes entran una tras otra y los televisores se prenden.
+    $('#vista').classList.add('estreno');
+    clearTimeout(relojEstreno);
+    relojEstreno = setTimeout(() => $('#vista').classList.remove('estreno'), 1600);
+  }
   redibujarCon($('#vista'), pintar(VISTAS[vista]()), dibujada === vista && !aparte, () => { if (estado) pintarEnVivo(); });
   dibujada = vista;
+  moverTinta();
+  dispatchEvent(new Event('pagina-lista')); // La entrada animada ya puede abrirse.
 }
 
 // Cambia de sección con una transición, hacia el lado que corresponde en el menú.
@@ -1285,7 +1351,9 @@ const cambios = {
   async segundos(c) {
     c.value = Math.min(600, Math.max(3, Math.round(Number(c.value)) || 10));
     await guardarCampo(enLista((l) => { l.elementos.find((x) => x.id === c.dataset.id).segundos = Number(c.value); }));
-    $('#dura').textContent = duracionLista(elementosDe(estado, listaAbierta));
+    const elementos = elementosDe(estado, listaAbierta);
+    $('#dura').textContent = duracionLista(elementos);
+    elementos.forEach((e, i) => { $('.vuelta').children[i].style.flexGrow = Math.max(1, Math.round(segundosDe(e) || 1)); });
   },
   'tipo-libre': (c) => {
     for (const parte of c.form.querySelectorAll('[data-solo]')) parte.hidden = parte.dataset.solo !== c.value;
@@ -1489,6 +1557,7 @@ alCambiarSesion(async (persona) => {
   }
 });
 
+animarLogos();
 pintarCabecera();
 if (location.hash === '#tutorial') seguirDireccion();
 setInterval(() => { if (estado) pintarEnVivo(); }, 15000);
